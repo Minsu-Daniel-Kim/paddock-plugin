@@ -1,0 +1,223 @@
+"""Folder policy: may anything from this folder be read, extracted or sent? (security-data §8, member-agent §13.3)
+
+- Off folders: `~/.nitro/policies/projects.json` entries with `"sharing": "off"`, plus this package's own data
+  directory (`~/.nitro/paddock`, where extraction runs live: recursion guard).
+- An off folder covers itself and **every path below it** (nested git repositories and folders reached through a
+  symlink included): both sides go through `realpath`, then a path-component prefix comparison (so `/a/P-copy` is not
+  inside `/a/P`). This is not a git top-level comparison (Codex P0-2).
+- A session whose working folder is unknown is treated as off (fail closed). So is every folder when the policy file
+  exists but cannot be read or does not have the security-data §8 shape.
+- The check runs before a session's turns are read, before extraction, and right before sending (callers).
+
+`project_key` is the security-data §8 formula: first 32 hex of sha256("paddock-project:v1\\n" + normalized origin URL),
+or of "local:" + the repository root without a remote, or "local:" + the folder outside a repository. Repository
+metadata is read from `.git/config` directly (no git subprocess).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+
+from .. import config
+
+POLICY_PREFIX = "paddock-project:v1\n"
+# TCC-protected folders (support.apple.com/guide/security/secddd1d86a6): never opened by the collector.
+_PROTECTED = ("Desktop", "Documents", "Downloads", "Library/Mobile Documents")
+
+
+class PolicyFileError(Exception):
+    """projects.json exists but is not readable as security-data §8 says."""
+
+
+def _real(p: str) -> str:
+    return os.path.realpath(os.path.expanduser(p))
+
+
+def inside(path: str, root: str) -> bool:
+    a, b = _real(path).rstrip(os.sep) or os.sep, _real(root).rstrip(os.sep) or os.sep
+    return a == b or b == os.sep or a.startswith(b + os.sep)
+
+
+def _entries() -> list[dict]:
+    """Entries of projects.json ([] when the file does not exist). Raises PolicyFileError on any other problem."""
+    try:
+        with open(config.policies_path(), encoding="utf-8") as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, UnicodeDecodeError):
+        raise PolicyFileError("project_policy_unreadable") from None
+    if not isinstance(doc, dict) or doc.get("schema", 1) != 1 or not isinstance(doc.get("projects"), list):
+        raise PolicyFileError("project_policy_invalid")
+    for e in doc["projects"]:
+        if not (isinstance(e, dict) and isinstance(e.get("root"), str) and e.get("sharing") in ("on", "off")):
+            raise PolicyFileError("project_policy_invalid")
+    return doc["projects"]
+
+
+def off_roots() -> list[str]:
+    roots = [config.paddock_dir()]
+    try:
+        roots += [e["root"] for e in _entries() if e["sharing"] == "off"]
+    except PolicyFileError:
+        roots.append(os.sep)            # fail closed for everything
+    return roots
+
+
+def user_off_roots() -> list[str]:
+    """Off folders other than this package's own data directory (for doctor)."""
+    own = _real(config.paddock_dir())
+    return [r for r in off_roots() if _real(r) != own]
+
+
+def decide(cwd: str | None) -> str:
+    """'on' | 'off' | 'unknown'. Unknown (no absolute working folder) must be treated as off by every caller."""
+    if not isinstance(cwd, str) or not os.path.isabs(os.path.expanduser(cwd)):
+        return "unknown"
+    return "off" if any(inside(cwd, r) for r in off_roots()) else "on"
+
+
+def decide_all(cwds) -> str:
+    """One decision for a set of working folders: 'on' only when there is at least one and every one is on."""
+    cwds = list(cwds or [])
+    if not cwds:
+        return "unknown"
+    decisions = [decide(c) for c in cwds]
+    if "off" in decisions:
+        return "off"
+    return "unknown" if "unknown" in decisions else "on"
+
+
+def allowed(cwds) -> bool:
+    return decide_all(cwds) == "on"
+
+
+# --------------------------------------------------------------------------- writing (setup's question, [016.4])
+
+def set_off_folders(paths: list[str], now: float | None = None) -> list[str]:
+    """Add each folder as `sharing: off` (realpath root). Existing entries are kept; a folder already listed is set
+    to off. Returns the realpath roots written. Refuses to overwrite a policy file it cannot read."""
+    entries = _entries()
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now if now is not None else time.time()))
+    written = []
+    for p in paths:
+        root = _real(p)
+        written.append(root)
+        for e in entries:
+            if _real(e["root"]) == root:
+                e.update(sharing="off", updated_at=stamp)
+                break
+        else:
+            entries.append({"root": root, "project_key": project_key(root), "sharing": "off", "updated_at": stamp})
+    write_policy(entries)
+    return written
+
+
+def write_policy(entries: list[dict]) -> None:
+    config.write_json_atomic(config.policies_path(), {"schema": 1, "projects": entries})
+
+
+def ensure_policy_file() -> None:
+    """Create an empty policy file (the install question was answered with no folder)."""
+    if not os.path.exists(config.policies_path()):
+        write_policy([])
+
+
+# --------------------------------------------------------------------------- project identity
+
+def _protected(path: str) -> bool:
+    home = config.home()
+    return any(inside(path, os.path.join(home, d)) for d in _PROTECTED)
+
+
+def normalize_origin(url: str) -> str:
+    """security-data §8: lowercase host, user info removed, `git@host:path` -> `https://host/path`, trailing `.git`
+    and `/` removed."""
+    u = url.strip()
+    m = re.match(r"^[\w.-]+@([\w.-]+):(?!//)(.+)$", u)
+    if m:
+        u = f"https://{m.group(1)}/{m.group(2).lstrip('/')}"
+    u = re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^@/]+@", r"\1", u)
+    m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*://)([^/]+)(.*)$", u)
+    if m:
+        u = m.group(1).lower() + m.group(2).lower() + m.group(3)
+    while u.endswith("/") or u.endswith(".git"):
+        u = u[:-1] if u.endswith("/") else u[:-4]
+    return u
+
+
+def _git_config(d: str) -> str | None:
+    """<d>/.git/config, or for a worktree (.git is a file "gitdir: <repo>/.git/worktrees/<name>") the main
+    repository's config, so every worktree of one repository gets the same project_key."""
+    g = os.path.join(d, ".git")
+    if os.path.isdir(g):
+        return os.path.join(g, "config") if os.path.isfile(os.path.join(g, "config")) else None
+    if os.path.isfile(g):
+        try:
+            with open(g, encoding="utf-8", errors="replace") as f:
+                line = f.read(4096).strip()
+        except OSError:
+            return None
+        if line.startswith("gitdir:"):
+            gd = line[7:].strip()
+            gd = gd if os.path.isabs(gd) else os.path.normpath(os.path.join(d, gd))
+            common = gd
+            try:
+                with open(os.path.join(gd, "commondir"), encoding="utf-8") as f:
+                    c = f.read().strip()
+                common = c if os.path.isabs(c) else os.path.normpath(os.path.join(gd, c))
+            except OSError:
+                pass
+            cfg = os.path.join(common, "config")
+            return cfg if os.path.isfile(cfg) else None
+    return None
+
+
+def _repo_ident(cwd: str) -> str | None:
+    """Normalized origin URL of the repository holding cwd, else "local:" + the main repository root. None outside
+    a git repository and inside TCC-protected folders."""
+    if _protected(cwd):
+        return None
+    d = _real(cwd)
+    while True:
+        cfg = _git_config(d)
+        if cfg:
+            try:
+                with open(cfg, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+                m = re.search(r'\[remote "origin"\][^\[]*?url\s*=\s*(\S+)', text, re.S)
+                origin = m.group(1) if m else None
+            except OSError:
+                origin = None
+            if origin:
+                return normalize_origin(origin)
+            root = os.path.dirname(cfg)
+            if os.path.basename(root) == ".git":
+                root = os.path.dirname(root)
+            return "local:" + root
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
+def _key(ident: str) -> str:
+    return hashlib.sha256((POLICY_PREFIX + ident).encode("utf-8")).hexdigest()[:32]
+
+
+def repo_key(cwd: str | None) -> str | None:
+    """Repository identity for grouping automated jobs (worktrees of one repository group together)."""
+    if not cwd:
+        return None
+    ident = _repo_ident(cwd)
+    return _key(ident) if ident else None
+
+
+def project_key(cwd: str | None) -> str | None:
+    """security-data §8 project_key of the folder (None when the folder is unknown)."""
+    if not cwd:
+        return None
+    return _key(_repo_ident(cwd) or "local:" + _real(cwd))

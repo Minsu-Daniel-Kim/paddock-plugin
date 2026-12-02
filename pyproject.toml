@@ -1,0 +1,33 @@
+[project]
+name = "paddock-member"
+version = "0.1.1"
+description = "Paddock member client: collector, member CLI, hook installer (macOS)"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+# Runtime dependencies stay empty on purpose (stdlib only, ADR-020 [020.7]). tests/install/test_trust.py enforces it.
+dependencies = []
+
+[project.urls]
+# The plugin repository (this folder, published). `paddock setup` installs the Claude Code plugin and the Gemini CLI
+# extension from here at tag v<version> (install/setup_hooks.py::release).
+Repository = "https://github.com/Minsu-Daniel-Kim/paddock-plugin"
+
+[project.scripts]
+paddock = "paddock_member.cli:main"
+
+[dependency-groups]
+# Same pin as the server package (BAN-25).
+dev = ["pytest==9.2.0"]
+
+[build-system]
+# Same backend and pin as the server package (pyproject.toml at the repo root, M2-20).
+requires = ["uv_build==0.13.12"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# tests/fixtures holds the shared synthetic sessions, fake agents and fake server (imported as `fixtures.*`).
+pythonpath = ["src", "tests"]
+addopts = ["--strict-markers", "--import-mode=importlib"]
+markers = ["slow: real subprocess timing tests"]

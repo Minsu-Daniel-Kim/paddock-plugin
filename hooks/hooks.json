@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "name": "paddock-member-SessionStart",
+            "type": "command",
+            "command": "\"${extensionPath}/plugins/paddock/bin/paddock\" hook gemini_cli SessionStart",
+            "timeout": 5000
+          }
+        ]
+      }
+    ]
+  }
+}

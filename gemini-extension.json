@@ -1,0 +1,17 @@
+{
+  "name": "paddock",
+  "version": "0.1.1",
+  "description": "Paddock: usage switches and session-start note for the local collector.",
+  "settings": [
+    {
+      "name": "Paddock: collect automatically",
+      "description": "true/false. Let the local collector read finished sessions and draft contributions.",
+      "envVar": "PADDOCK_AUTO_COLLECT"
+    },
+    {
+      "name": "Paddock: ask before sharing",
+      "description": "true/false. Hold drafts until you approve them. Turning this off works only with `paddock settings` in a terminal or Claude Code /config.",
+      "envVar": "PADDOCK_ASK_BEFORE_SEND"
+    }
+  ]
+}

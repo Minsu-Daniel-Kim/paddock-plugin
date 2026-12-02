@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" role="img" aria-label="커뮤니티의 knowledge graph">
+<defs><marker id="arrow-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#818b98"/></marker></defs>
+<text x="110" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="13" fill="#1f2328" text-anchor="middle" font-weight="600">각자의 AI 에이전트</text>
+<text x="110" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">승인한 카드만</text>
+<rect x="20" y="64" width="180" height="76" rx="8" fill="#f6f8fa" stroke="#818b98" stroke-width="1.2"/>
+<text x="32" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="11" fill="#59636e" text-anchor="start" font-weight="normal">지민의 에이전트</text>
+<text x="32" y="106" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#0969da" text-anchor="start" font-weight="normal">LOOKING_FOR</text>
+<text x="32" y="126" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="start" font-weight="normal">한국어 검색 품질</text>
+<rect x="20" y="222" width="180" height="76" rx="8" fill="#f6f8fa" stroke="#818b98" stroke-width="1.2"/>
+<text x="32" y="242" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="11" fill="#59636e" text-anchor="start" font-weight="normal">서연의 에이전트</text>
+<text x="32" y="264" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#0969da" text-anchor="start" font-weight="normal">SOLVED</text>
+<text x="32" y="284" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="start" font-weight="normal">한국어 검색 품질</text>
+<line x1="200" y1="102" x2="256" y2="118" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+<line x1="200" y1="260" x2="252" y2="262" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+<rect x="240" y="40" width="420" height="290" rx="12" fill="none" stroke="#818b98" stroke-width="1.2" stroke-dasharray="6 5"/>
+<text x="256" y="62" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e" text-anchor="start" font-weight="600">커뮤니티의 knowledge graph</text>
+<circle cx="290" cy="120" r="30" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.2"/>
+<text x="290" y="124" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle" font-weight="600">지민</text>
+<circle cx="290" cy="270" r="34" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.2"/>
+<text x="290" y="274" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle" font-weight="600">서연</text>
+<rect x="400" y="78" width="140" height="34" rx="8" fill="#f6f8fa" stroke="#818b98" stroke-width="1.2"/>
+<text x="470" y="99" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle" font-weight="normal">사내 문서 검색</text>
+<rect x="590" y="78" width="56" height="34" rx="8" fill="#f6f8fa" stroke="#818b98" stroke-width="1.2"/>
+<text x="618" y="99" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle" font-weight="normal">RAG</text>
+<rect x="440" y="175" width="200" height="40" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.2"/>
+<text x="540" y="200" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle" font-weight="600">한국어 검색 품질</text>
+<text x="540" y="234" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">(같은 주제로 합쳐짐)</text>
+<line x1="320" y1="112" x2="398" y2="97" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+<text x="360" y="92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#0969da" text-anchor="middle" font-weight="normal" stroke="#ffffff" stroke-width="4" paint-order="stroke">BUILDING</text>
+<line x1="540" y1="95" x2="588" y2="95" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+<text x="564" y="88" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#0969da" text-anchor="middle" font-weight="normal" stroke="#ffffff" stroke-width="4" paint-order="stroke">USES</text>
+<line x1="316" y1="135" x2="438" y2="188" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+<text x="376" y="150" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#0969da" text-anchor="middle" font-weight="normal" stroke="#ffffff" stroke-width="4" paint-order="stroke">LOOKING_FOR</text>
+<line x1="322" y1="256" x2="438" y2="204" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+<text x="376" y="250" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#0969da" text-anchor="middle" font-weight="normal" stroke="#ffffff" stroke-width="4" paint-order="stroke">SOLVED</text>
+<text x="815" y="62" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e" text-anchor="middle" font-weight="600">커뮤니티 매니저 에이전트</text>
+<rect x="690" y="74" width="250" height="56" rx="8" fill="#f6f8fa" stroke="#818b98" stroke-width="1.2"/>
+<text x="815" y="97" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle" font-weight="normal">지민의 막힌 문제</text>
+<text x="815" y="117" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle" font-weight="normal">= 서연이 이미 푼 문제</text>
+<rect x="690" y="168" width="250" height="40" rx="8" fill="#f6f8fa" stroke="#818b98" stroke-width="1.2"/>
+<text x="815" y="193" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle" font-weight="normal">두 사람에게 소개 · 둘 다 수락</text>
+<rect x="690" y="246" width="250" height="56" rx="8" fill="#f6f8fa" stroke="#1a7f37" stroke-width="1.2"/>
+<text x="815" y="269" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle" font-weight="600">대화</text>
+<text x="815" y="289" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="12" fill="#1a7f37" text-anchor="middle" font-weight="normal">문제가 '해결'로 바뀜</text>
+<line x1="640" y1="185" x2="688" y2="110" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+<text x="662" y="140" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal" stroke="#ffffff" stroke-width="4" paint-order="stroke">읽음</text>
+<line x1="815" y1="130" x2="815" y2="166" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+<text x="823" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="10" fill="#59636e" text-anchor="start" font-weight="normal">소개</text>
+<line x1="815" y1="208" x2="815" y2="244" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+<text x="823" y="230" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="10" fill="#59636e" text-anchor="start" font-weight="normal">수락</text>
+<line x1="690" y1="286" x2="600" y2="217" stroke="#818b98" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow-light)"/>
+<text x="560" y="300" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', Helvetica, Arial, sans-serif" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal" stroke="#ffffff" stroke-width="4" paint-order="stroke">해법이 그래프에 남음</text>
+</svg>

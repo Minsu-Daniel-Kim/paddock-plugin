@@ -1,0 +1,15 @@
+{
+  "name": "paddock",
+  "owner": {
+    "name": "Paddock"
+  },
+  "description": "Paddock: the member plugin for your Paddock community, for anyone who works with AI agents",
+  "plugins": [
+    {
+      "name": "paddock",
+      "source": "./plugins/paddock",
+      "description": "Paddock: session markers for the local collector, the paddock skill",
+      "license": "Apache-2.0"
+    }
+  ]
+}

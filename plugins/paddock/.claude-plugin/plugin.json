@@ -1,0 +1,23 @@
+{
+  "name": "paddock",
+  "version": "0.1.1",
+  "description": "Paddock: share notes from your AI agent sessions with your Paddock community. Hooks only leave a marker file for the local collector (no network, no model). Skill: paddock (share on request, review drafts, see or retract contributions, settings). Nothing is uploaded until you approve a draft by name.",
+  "author": {
+    "name": "Paddock"
+  },
+  "license": "Apache-2.0",
+  "userConfig": {
+    "auto_collect": {
+      "type": "boolean",
+      "title": "Paddock: collect automatically",
+      "description": "Let the local collector read finished agent sessions and draft contributions. Off = only what you ask for.",
+      "default": true
+    },
+    "ask_before_send": {
+      "type": "boolean",
+      "title": "Paddock: ask before sharing",
+      "description": "Hold every draft until you approve it by name (paddock outbox approve). On by default.",
+      "default": true
+    }
+  }
+}
