@@ -1,4 +1,4 @@
-"""`paddock setup` / `paddock uninstall`: hooks for the four agents, shown as diffs first (member-agent §9, §13.7)."""
+"""`paddock setup` / `paddock uninstall`: hooks for the four agents, shown as diffs first."""
 
 
 def register(sub) -> None:

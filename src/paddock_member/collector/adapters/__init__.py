@@ -8,10 +8,9 @@ ADAPTERS = {
     antigravity.AGENT: antigravity,
 }
 
-# The headless CLI that extracts notes for sessions of each agent (P-1b design 4): the session's own agent, on the
-# member's own subscription, so a session's text goes only to the provider that already has it (security-data §12.6
-# item 2). Gemini CLI sessions go to agy (same provider): Gemini CLI headless is refused on individual accounts
-# (P-1b, Daniel 2026-12-02).
+# The headless CLI that extracts notes for sessions of each agent: the session's own agent, on the member's own
+# subscription, so a session's text goes only to the provider that already has it (as the data notice says). Gemini
+# CLI sessions go to agy (same provider): Gemini CLI headless is refused on individual accounts (observed 2026-12-02).
 NATIVE_RUNNER = {
     claude_code.AGENT: "claude",
     codex.AGENT: "codex",

@@ -28,13 +28,13 @@ def gemini_home() -> str:
     return os.path.join(os.environ.get("GEMINI_CLI_HOME") or config.scan_home(), ".gemini")
 
 
-def discover(settings, beacons: list[str]) -> list[SessionFile]:
+def discover(beacons: list[str]) -> list[SessionFile]:
     out = []
     base = os.path.join(gemini_home(), "tmp")
     for p in glob.glob(os.path.join(base, "*", "chats", "session-*.json")) + \
             glob.glob(os.path.join(base, "*", "chats", "session-*.jsonl")):
         sid = os.path.splitext(os.path.basename(p))[0]
-        out.append(SessionFile(AGENT, p, base, "cli", sid))
+        out.append(SessionFile(AGENT, p, base, sid))
     return out
 
 

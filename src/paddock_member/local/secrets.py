@@ -1,20 +1,19 @@
-"""Secret scanner and redaction, on the device, always on; there is no switch to turn it off (member-agent §5, §11).
+"""Secret scanner and redaction, on the device, always on; there is no switch to turn it off.
 
-Pattern set v1 (`SCANNER_PATTERNS_VERSION`) is the union of two lists (member-agent §5):
-- the P-1b collector's redaction rules (vendor patterns from gitleaks config/gitleaks.toml, read 2026-12-01, plus own
+Pattern set v1 (`SCANNER_PATTERNS_VERSION`) is the union of two lists:
+- the collector's redaction rules (vendor patterns from gitleaks config/gitleaks.toml, read 2026-12-01, plus own
   rules), used to mask a session digest before any model sees it (`redact`);
-- the server package's member CLI scanner rules (`paddock/interfaces/cli/member/local/secrets.py`, secret_scanner:v1),
-  copied here because this package must not import the server package.
+- the rules of Paddock's earlier member CLI scanner (secret_scanner:v1), copied here so that this package depends on nothing but
+  the standard library.
 
 Uses:
 - `redact(text)`: every match becomes `[REDACTED:<type>]` before a digest is stored or shown to a model.
-- `scan_payload(body)`: every free-text field of a `contribute_context` body (security-data §8 F-10) against both
+- `scan_payload(body)`: every free-text field of a `contribute_context` body against both
   lists. Any hit blocks the request; it runs when a draft is made and again right before it is sent.
 Neither returns or logs the matched value; callers only see rule names.
 """
 from __future__ import annotations
 
-import json
 import math
 import re
 from collections import Counter
@@ -118,11 +117,6 @@ def scan(text: str) -> list[str]:
     return sorted(set(found))
 
 
-def scan_obj(obj: object) -> list[str]:
-    """Scan every string in a JSON-like object (keys and values)."""
-    return scan(json.dumps(obj, ensure_ascii=False))
-
-
 # --------------------------------------------------------------------------- server scanner rules (secret_scanner:v1)
 
 _SERVER_RULES: tuple[tuple[str, "re.Pattern[str]"], ...] = (
@@ -168,7 +162,7 @@ def _server_rules(text: str) -> list[str]:
 
 
 def free_text_fields(body: Mapping) -> Iterator[tuple[str, str]]:
-    """`(field path, text)` for every free-text field of a contribute_context body (action-engine §6.1, F-10):
+    """`(field path, text)` for every free-text field of a contribute_context body:
     labels, aliases, descriptions, evidence summaries, `source.ref`, the post body. IDs and enums are not scanned."""
     for i, proposal in enumerate(body.get("proposals") or []):
         obj = (proposal or {}).get("object") if isinstance(proposal, Mapping) else None

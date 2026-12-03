@@ -1,16 +1,16 @@
-"""Usage switches (member-agent §8, P-1b "사용 방식 스위치", Daniel 2026-12-02; launch defaults §13.2).
+"""Usage switches and their defaults.
 
 The switches live in ~/.nitro/paddock/config.json (paddock_member.config), the one source of truth. Collector
 bookkeeping (first review done, entry points last seen, nudge times) lives in the collector's state.json.
 
 Entry points that change the switches (all go through set_switch / sync_entry_point):
 - `paddock settings set <name> on|off` (also what the settings skill runs when the member says it in their own words).
-  Turning ask_before_send off needs the member at a terminal (collector/commands.py; member-agent §13.2).
+  Turning ask_before_send off needs the member at a terminal (collector/commands.py).
 - Claude Code plugin userConfig booleans (shown in /config, a screen people use). Claude Code exports them to plugin
-  hooks as CLAUDE_PLUGIN_OPTION_AUTO_COLLECT / _ASK_BEFORE_SEND (observed by P-1b, claude 2.1.334); the plugin's
+  hooks as CLAUDE_PLUGIN_OPTION_AUTO_COLLECT / _ASK_BEFORE_SEND (observed with claude 2.1.334); the plugin's
   SessionStart hook calls sync_entry_point("claude_userconfig", ...).
 - Gemini CLI extension settings (envVar PADDOCK_AUTO_COLLECT / PADDOCK_ASK_BEFORE_SEND). This entry point can turn
-  ask_before_send on but never off (it is not a screen listed in member-agent §13.2).
+  ask_before_send on but never off (only the terminal command and Claude Code /config may).
 - Editing config.json directly.
 An entry point's value is applied only when it CHANGED since that entry point was last seen, so a value left in
 /config does not overwrite a newer change made with the command.
@@ -18,7 +18,6 @@ An entry point's value is applied only when it CHANGED since that entry point wa
 from __future__ import annotations
 
 import json
-import os
 import time
 
 from .. import config as member_config
@@ -26,7 +25,7 @@ from . import config
 
 NAMES = member_config.SWITCHES
 DEFAULTS = {"auto_collect": True, "ask_before_send": True, "first_review_done": False}
-# Entry points that may turn ask_before_send off (member-agent §13.2: the terminal command and Claude Code /config).
+# Entry points that may turn ask_before_send off (the terminal command and Claude Code /config).
 OFF_ALLOWED = ("command", "claude_userconfig")
 ASK_COOLDOWN_SECONDS = 6 * 3600       # how often "anything worth sharing?" may be raised
 NUDGE_COOLDOWN_SECONDS = 2 * 3600     # how often "N candidates are waiting" may be raised
@@ -114,14 +113,15 @@ def mode(s: dict | None = None) -> str:
 
 def hold_new_drafts(s: dict | None = None) -> bool:
     """Collector drafts wait for the member when ask_before_send is on, and always until the first results were
-    reviewed once (member-agent §7-6)."""
+    reviewed once."""
     s = s or load()
     return bool(s.get("ask_before_send")) or not bool(s.get("first_review_done"))
 
 
 def session_start_message(pending: int, quarantined: int = 0, now: float | None = None,
                           commit: bool = True) -> str | None:
-    """Text the session-start hook gives the agent, or None. The collector state decides; not the model."""
+    """The drafts part of what the session-start hook gives the agent, or None. The collector state decides; not the
+    model. The hook adds the inbox part itself (`inbox/live.py`)."""
     now = now if now is not None else time.time()
     s = load()
     state = load_state()
@@ -150,8 +150,5 @@ def session_start_message(pending: int, quarantined: int = 0, now: float | None 
 
 
 def dumps(s: dict) -> str:
-    return json.dumps({k: s.get(k) for k in (*NAMES, "first_review_done")} | {"mode": mode(s)}, indent=2)
-
-
-def state_file_exists() -> bool:
-    return os.path.exists(config.state_path())
+    return json.dumps({k: s.get(k) for k in (*NAMES, "first_review_done")} | {"mode": mode(s)}
+                      | {"inbox_preview": member_config.inbox_preview()}, indent=2)

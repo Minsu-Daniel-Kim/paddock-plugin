@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from fixtures.sessions import GOOD_NOTE, FakeRunner, good_batch, settings, write_claude
+from fixtures.sessions import GOOD_NOTE, FakeRunner, good_batch, write_claude
 from paddock_member.collector import batch, config, extract, prompts, switches
 from paddock_member.collector import pipeline as collector
 from paddock_member.collector.ledger import Ledger
@@ -16,12 +16,8 @@ def done_first_review():
     switches.set_switch("first_review_done", True, "test")
 
 
-def on(**kw):
-    return settings(**kw)
-
-
-def run(s=None, **kw):
-    return collector.run(trigger="test", settings=s or on(), **kw)
+def run(**kw):
+    return collector.run(baseline=0.0, **kw)
 
 
 def outbox():
@@ -71,7 +67,7 @@ def test_description_is_the_fixed_card_layout():
 def test_graph_status_is_derived_from_the_card_status(category, predicate, obj, card_status, graph):
     d = good_batch(["n1"], category=category, predicate=predicate, object_type=obj, status=card_status)["drafts"][0]
     chunk = {"chunk_id": "c1", "agent": "claude_code", "sid": "s1", "sessions": '["s1"]', "observed_at": 1.0,
-             "cwd": "/tmp/demo-project", "launcher": "cli@x", "kind": "interactive", "redactions": "[]", "settled_at": 1.0}
+             "cwd": "/tmp/demo-project", "kind": "interactive", "redactions": "[]", "settled_at": 1.0}
     p = batch.build_payload(d, [{"note_id": "n1", "chunk_id": "c1"}], {"c1": chunk}, "native", 2.0)
     assert p is not None
     prop = p["proposals"][0]
@@ -84,14 +80,14 @@ def test_graph_status_is_derived_from_the_card_status(category, predicate, obj, 
 def test_open_problem_with_a_solved_card_breaks_the_mapping_and_is_dropped():
     d = good_batch(["n1"], category="technical_problems", predicate="LOOKING_FOR", status="solved")["drafts"][0]
     chunk = {"chunk_id": "c1", "agent": "claude_code", "sid": "s1", "sessions": '["s1"]', "observed_at": 1.0,
-             "cwd": "/tmp/demo-project", "launcher": "cli@x", "kind": "interactive", "redactions": "[]", "settled_at": 1.0}
+             "cwd": "/tmp/demo-project", "kind": "interactive", "redactions": "[]", "settled_at": 1.0}
     assert batch.build_payload(d, [{"note_id": "n1", "chunk_id": "c1"}], {"c1": chunk}, "native", 2.0) is None
 
 
 def test_draft_carries_the_card_next_to_the_unchanged_payload(env, fake):
     done_first_review()
     write_claude(env, sid="s1")
-    run(s=on(), force_batch=True)
+    run(force_batch=True)
     [d] = outbox()
     assert d["prompt_version"] == prompts.PROMPT_VERSION
     assert d["card"]["project"] == "Webhook delivery service" and d["card"]["status"] == "solved"
@@ -123,7 +119,7 @@ def test_noise_cards_never_reach_the_batch_step(env, monkeypatch):
     f = FakeRunner(note=noisy_note())
     monkeypatch.setattr(extract, "call", f)
     write_claude(env, sid="s1")
-    run(s=on(), force_batch=True)
+    run(force_batch=True)
     [batch_prompt] = [p for _, p in f.prompts if "\nNOTES:\n" in p]
     sent = json.loads(batch_prompt.rsplit("\nNOTES:\n", 1)[1])
     labels = [i["label"] for n in sent for i in n["items"]]
@@ -138,7 +134,7 @@ def test_a_session_with_only_noise_makes_no_batch_call(env, monkeypatch):
     f = FakeRunner(note=n)
     monkeypatch.setattr(extract, "call", f)
     write_claude(env, sid="s1")
-    run(s=on(), force_batch=True)
+    run(force_batch=True)
     assert not [p for _, p in f.prompts if "\nNOTES:\n" in p] and outbox() == []
 
 

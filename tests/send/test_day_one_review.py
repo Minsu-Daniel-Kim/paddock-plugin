@@ -6,11 +6,10 @@ import time
 
 import pytest
 
-from fixtures.sessions import approve_without_sending, good_batch, queue_request, settings, write_claude
+from fixtures.sessions import approve_without_sending, good_batch, queue_request, write_claude
 from paddock_member import cli
 from paddock_member import config as member_config
 from paddock_member.collector import commands, switches
-from paddock_member.collector import config as collector_config
 from paddock_member.collector import pipeline as collector
 from paddock_member.install import setup_hooks
 from paddock_member.outbox import send, store
@@ -36,7 +35,7 @@ def fresh_install(env) -> tuple[str, FakeRun]:
     for d in (".codex", ".gemini/config", ".claude"):
         os.makedirs(os.path.join(env.home, d), exist_ok=True)
     runner = FakeRun()
-    p = setup_hooks.plan(collector_config.Settings(), BIN, off_folders=[])
+    p = setup_hooks.plan(BIN, off_folders=[])
     return setup_hooks.apply(p, BIN, runner=runner), runner
 
 
@@ -53,16 +52,16 @@ def test_MBR_10_no_upload_without_approval(env, server):
     t = time.time()
 
     write_claude(env, sid="s1")                                             # first batch
-    collector.run(trigger="t", settings=settings(), now=t)
+    collector.run(baseline=0.0, now=t)
     switches.set_switch("first_review_done", True, "t")                     # even after the first review
     write_claude(env, sid="s2", turns=[("Second task: add a cache", "Added an LRU cache.")])
-    collector.run(trigger="t", settings=settings(), now=t + 31 * 60)        # second batch
-    collector.run(trigger="restart", settings=settings(), now=t + 62 * 60)  # collector restart
+    collector.run(baseline=0.0, now=t + 31 * 60)        # second batch
+    collector.run(baseline=0.0, now=t + 62 * 60)  # collector restart
     server.go_offline()
     write_claude(env, sid="s3", turns=[("Third task: fix the build", "Pinned the compiler.")])
-    collector.run(trigger="t", settings=settings(), now=t + 93 * 60)        # offline
+    collector.run(baseline=0.0, now=t + 93 * 60)        # offline
     server.go_online()
-    collector.run(trigger="t", settings=settings(), now=t + 124 * 60)       # online again
+    collector.run(baseline=0.0, now=t + 124 * 60)       # online again
     send.send_due(now=t + 125 * 60)
     drafts = store.all_drafts()
     assert len(drafts) == 3 and {d["state"] for d in drafts} == {"pending"}
@@ -80,7 +79,9 @@ def test_MBR_10_approve_names_exact_draft(env, server, monkeypatch, capsys):
     assert cli.main(["outbox", "approve", r1]) == 0
     posts = server.contribution_posts()
     assert len(posts) == 1 and posts[0]["body"]["proposals"][0]["object"]["new"]["label"] == "First question"
-    assert posts[0]["body"] == store.load(r1.split("@")[0])["contribute_context"]
+    # every approval names its groups: member A has none, so the empty list goes explicitly
+    assert {k: v for k, v in posts[0]["body"].items() if k != "audience_group_ids"} == \
+        store.load(r1.split("@")[0])["contribute_context"] and posts[0]["body"]["audience_group_ids"] == []
     assert store.load(r1.split("@")[0])["state"] == "sent" and store.load(r2.split("@")[0])["state"] == "pending"
     assert cli.main(["outbox", "approve", r1]) == 1                         # already sent: not again
     assert len(server.contribution_posts()) == 1
@@ -98,7 +99,7 @@ def test_MBR_10_changed_draft_voids_approval(env, server, monkeypatch):
     results, _ = send.approve([ref])
     assert results == [(ref, "hash_mismatch")] and server.contribution_posts() == []
 
-    new_ref = store.ref(store.load(did))
+    new_ref = store.ref(store.load(did), [])            # the reference for member A's groups (none)
     approve_without_sending(monkeypatch, new_ref)
     d = store.load(did)
     d["contribute_context"]["proposals"][0]["object"]["new"]["label"] = "Edited after approval"
@@ -149,7 +150,8 @@ def test_MBR_10_no_auto_allow_installed(env):
             assert {line.split(":")[0].strip() for line in front.strip().splitlines()} == {"name", "description"}, p
         assert not re.search(r"(allow|auto|trust)[^\n]{0,40}(outbox approve|settings set)", text, re.I), p
     hooks = json.load(open(os.path.join(REPO_ROOT, "plugins", "paddock", "hooks", "hooks.json")))
-    assert set(hooks["hooks"]) == {"SessionStart", "Stop", "SessionEnd", "PreCompact"}
+    # M4-27 adds UserPromptSubmit (the inbox check); still no PreToolUse / PermissionRequest hook.
+    assert set(hooks["hooks"]) == {"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PreCompact"}
     for argv in runner.calls:
         assert not any(a.startswith(("--allowed", "--dangerously", "--permission", "--yolo")) for a in argv), argv
 

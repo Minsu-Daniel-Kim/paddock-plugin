@@ -8,7 +8,6 @@ import pytest
 
 from paddock_member import cli
 from paddock_member import config as member_config
-from paddock_member.collector import config
 from paddock_member.install import setup_hooks
 from paddock_member.local import policy
 
@@ -88,7 +87,7 @@ def test_MBR_05_four_agents_diff_backup_restore(home, capsys):
     assert policy.decide(os.path.join(work, "client", "repo")) == "off"
     assert oct(os.stat(member_config.policies_path()).st_mode & 0o777) == "0o600"
     assert not os.path.exists(os.path.join(member_config.paddock_dir(), "integrations"))   # nothing generated locally
-    assert setup_hooks.plan(config.Settings(), home.bin)["changes"] == []  # running setup again adds nothing
+    assert setup_hooks.plan(home.bin)["changes"] == []  # running setup again adds nothing
 
     g = json.load(open(h + "/.gemini/settings.json"))                      # the member adds something of their own
     g["newKey"] = 1
@@ -123,13 +122,13 @@ def test_M4_16_setup_replaces_the_v0_1_0_local_marketplace_and_linked_extension(
                "extraKnownMarketplaces": {"paddock-nitro": {"source": {"source": "directory", "path": "/x"}}}},
               open(os.path.join(h, ".claude", "settings.json"), "w"))
     os.makedirs(os.path.join(h, ".gemini", "extensions", "paddock"))
-    argv = [" ".join(c["argv"]) for c in setup_hooks.plan(config.Settings(), home.bin)["commands"]]
+    argv = [" ".join(c["argv"]) for c in setup_hooks.plan(home.bin)["commands"]]
     old = ["claude plugin uninstall paddock@paddock-nitro --scope user", "claude plugin marketplace remove paddock-nitro"]
     add = next(i for i, a in enumerate(argv) if a.startswith("claude plugin marketplace add "))
     assert argv[:add] == old
     gem = next(i for i, a in enumerate(argv) if a.startswith("gemini extensions install "))
     assert argv[gem - 1] == "gemini extensions uninstall paddock"
-    gone = [" ".join(c["argv"]) for c in setup_hooks.plan(config.Settings(), home.bin, remove=True)["commands"]]
+    gone = [" ".join(c["argv"]) for c in setup_hooks.plan(home.bin, remove=True)["commands"]]
     assert set(old) <= set(gone) and f"claude plugin uninstall {setup_hooks.PLUGIN_ID} --scope user" in gone
 
 
@@ -146,7 +145,7 @@ def test_setup_starts_with_login_and_stops_without_it(home, capsys):
 def test_setup_ends_with_doctor(home, capsys):
     assert cli.main(["setup", "--apply", "--off-folder", os.path.join(home.home, "work")]) == 0
     out = capsys.readouterr().out
-    assert home.auth.logins == 0 and "안내 동의: v1 동의함" in out and "스위치: auto_collect=on ask_before_send=on" in out
+    assert home.auth.logins == 0 and "안내 동의: v2 동의함" in out and "스위치: auto_collect=on ask_before_send=on" in out
 
 
 def test_setup_refuses_an_executable_that_is_not_this_package(home, capsys, tmp_path):
@@ -159,7 +158,7 @@ def test_setup_refuses_an_executable_that_is_not_this_package(home, capsys, tmp_
 
 def test_non_json_settings_file_is_left_alone(home):
     open(home.home + "/.gemini/settings.json", "w").write("// comments\n{")
-    p = setup_hooks.plan(config.Settings(), home.bin)
+    p = setup_hooks.plan(home.bin)
     assert any("not valid JSON" in n for n in p["notes"])
     assert all(c["path"] != home.home + "/.gemini/settings.json" for c in p["changes"])
 
@@ -167,7 +166,7 @@ def test_non_json_settings_file_is_left_alone(home):
 def test_unreadable_policy_file_is_left_alone(home):
     os.makedirs(os.path.dirname(member_config.policies_path()))
     open(member_config.policies_path(), "w").write("{broken")
-    p = setup_hooks.plan(config.Settings(), home.bin, off_folders=[home.home])
+    p = setup_hooks.plan(home.bin, off_folders=[home.home])
     assert any("projects.json" in n for n in p["notes"])
     assert all(c["kind"] != "paddock_policy" for c in p["changes"])
 

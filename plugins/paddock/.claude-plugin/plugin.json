@@ -1,7 +1,7 @@
 {
   "name": "paddock",
-  "version": "0.1.1",
-  "description": "Paddock: share notes from your AI agent sessions with your Paddock community. Hooks only leave a marker file for the local collector (no network, no model). Skill: paddock (share on request, review drafts, see or retract contributions, settings). Nothing is uploaded until you approve a draft by name.",
+  "version": "0.2.0",
+  "description": "Paddock: share notes from your AI agent sessions with your Paddock community. Hooks never call a model: the session-start and prompt hooks check your Paddock inbox with one short request to the Paddock server (nothing from your sessions is sent), and the other hooks only leave a marker file for the local collector, with no network. Skill: paddock (share on request, review drafts, see or retract contributions, read the Paddock inbox, settings). With ask_before_send on (the default), nothing is uploaded until you approve a draft by name.",
   "author": {
     "name": "Paddock"
   },

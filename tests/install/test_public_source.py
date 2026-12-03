@@ -1,0 +1,50 @@
+"""The member client is published as its own repository, so its source explains itself: no references to documents,
+tickets, reviews or people that a reader of this repository cannot see, and one definition of each shared constant."""
+from __future__ import annotations
+
+import pathlib
+import re
+
+from paddock_member import config as member_config
+from paddock_member.auth import login, notice
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SRC = ROOT / "src" / "paddock_member"
+PLUGIN = ROOT / "plugins" / "paddock"
+
+# Pointers into the private planning repository: ticket and review IDs, spec sections and spec names, decision and
+# acceptance IDs, experiment names, and paths that do not exist in this repository. Acceptance IDs stay in test
+# names only (tests/README.md says what each one checks).
+INTERNAL_REFERENCE = re.compile(
+    r"\bM\d+-\d+\b"                                          # mission tickets
+    r"|\b(?:ADR|ACT|MBR|BAN|REN|NIT|DLV)-\d+"                # decisions, acceptance scenarios, bans, tracker issues
+    r"|\[\d{3}\.\d+\]"                                       # decision clauses
+    r"|§"                                                    # spec sections
+    r"|\b(?:member-agent|security-data|action-engine|knowledge-engine)\b"
+    r"|\bP-1b?\b|\bp1b-collector\b"                          # experiment names
+    r"|\b(?:Codex |review )?P\d-\d+\b|\breview P\d\b"        # review finding IDs
+    r"|\b[FO]-\d+\b"                                         # spec item IDs
+    r"|\bDaniel\b"
+    r"|docs/(?:research|specs|adr|missions|product|architecture|evaluation)/|experiments/|REVIEW-"
+    r"|repo root|server package"
+)
+
+
+def test_no_internal_doc_ids_in_src_comments():
+    files = [*SRC.rglob("*.py"), *(f for f in PLUGIN.rglob("*") if f.is_file() and f.suffix in (".md", ".json", ""))]
+    assert len(files) > 40
+    found = [f"{f.relative_to(ROOT)}:{n}: {m.group(0)}"
+             for f in files for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1)
+             for m in INTERNAL_REFERENCE.finditer(line)]
+    assert found == []
+
+
+def test_single_notice_version():
+    """The notice version is defined once. The collector checks consent against `config.NOTICE_VERSION` and login
+    records `notice.NOTICE_VERSION`; two definitions could drift apart and stop the collector without a word."""
+    definitions = [f"{f.relative_to(ROOT)}:{n}" for f in SRC.rglob("*.py")
+                   for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1)
+                   if re.match(r"\s*NOTICE_VERSION\s*[:=]", line)]
+    assert len(definitions) == 1 and definitions[0].startswith("src/paddock_member/config.py:"), definitions
+    assert notice.NOTICE_VERSION is member_config.NOTICE_VERSION and login.NOTICE_VERSION is member_config.NOTICE_VERSION
+    assert f"(v{notice.NOTICE_VERSION})" in notice.NOTICE_TEXT.splitlines()[0]     # the text names the same version

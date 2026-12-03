@@ -1,7 +1,7 @@
-"""`paddock setup` and `paddock uninstall` (member-agent §9, §13.2, §13.7, [016.4]).
+"""`paddock setup` and `paddock uninstall`.
 
-Install flow (M4-12 "설치 방식", Daniel 2026-12-02): the member runs `uv tool install git+<repo>@v<version>`, then
-`paddock setup`, which (1) runs `paddock login` (notice consent and token, M4-11) unless this build's notice was already
+Install flow: the member runs `uv tool install git+<repo>@v<version>`, then
+`paddock setup`, which (1) runs `paddock login` (notice consent and token) unless this build's notice was already
 accepted and a token is in the Keychain, (2) asks the company-folder question, (3) shows every change (member settings,
 folder policy, the Claude Code plugin through the official `claude plugin marketplace add` / `claude plugin install`
 for each Claude config dir, Codex, Gemini CLI and Antigravity hooks) and applies it after the member's yes, with backups,
@@ -16,7 +16,6 @@ import subprocess
 import sys
 
 from .. import config as member_config
-from ..collector import config
 from . import setup_hooks
 
 FOLDER_QUESTION = ("회사 일을 하는 폴더(예: ~/work)는 끌까요? 끌 폴더 경로를 쉼표로 구분해 입력하세요. "
@@ -53,7 +52,7 @@ def _tty_line(prompt: str) -> str | None:
 
 
 def _bin(path: str | None) -> str | None:
-    """The installed `paddock` executable, checked to be this package (the server package's CLI has the same name)."""
+    """The installed `paddock` executable, checked to be this package (another package may install a CLI with the same name)."""
     b = path or shutil.which("paddock")
     if not b:
         return None
@@ -74,10 +73,8 @@ def _logged_in() -> bool:
 
 
 def _login() -> int:
-    """`paddock login` through the auth subpackage's own command (M4-11): notice, consent, hidden token prompt."""
+    """`paddock login` through the auth subpackage's own command: notice, consent, hidden token prompt."""
     mod = member_config.auth()
-    if mod is None:
-        return 2
     ap = argparse.ArgumentParser(prog="paddock")
     sub = ap.add_subparsers(dest="cmd")
     mod.register(sub)
@@ -102,7 +99,7 @@ def cmd_setup(args) -> int:
         off = [x.strip() for x in (answer or "").split(",") if x.strip()]
         if answer is None:
             _p("(터미널이 아니라 폴더 질문을 건너뜀. 나중에 --off-folder로 줄 수 있어요.)")
-    p = setup_hooks.plan(config.Settings.load(), b, off_folders=off)
+    p = setup_hooks.plan(b, off_folders=off)
     _p(setup_hooks.render(p) or "바꿀 것이 없어요.")
     if not args.apply:
         answer = _tty_line("\n위 변경을 적용할까요? 파일은 먼저 백업합니다. [y/N]: ")
@@ -117,7 +114,7 @@ def cmd_setup(args) -> int:
 
 
 def cmd_uninstall(args) -> int:
-    p = setup_hooks.plan(config.Settings.load(), "paddock", remove=True)
+    p = setup_hooks.plan("paddock", remove=True)
     _p(setup_hooks.render(p) or "지울 것이 없어요.")
     if not args.apply:
         answer = _tty_line("\n위 항목을 지울까요? 파일은 먼저 백업합니다. [y/N]: ")

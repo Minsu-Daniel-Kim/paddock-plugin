@@ -16,18 +16,18 @@ from .. import config
 from .base import Parsed, SessionFile, Turn, add_file, parse_ts, read_jsonl
 
 AGENT = "antigravity"
-APPS = {"antigravity": "app", "antigravity-cli": "cli", "antigravity-ide": "ide"}
+APPS = ("antigravity", "antigravity-cli", "antigravity-ide")     # app, agy CLI, IDE
 KNOWN_TYPES = {"USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "SYSTEM_MESSAGE", "CHECKPOINT", "ERROR_MESSAGE"}
 _FILE_ARGS = ("Path", "AbsolutePath", "TargetFile", "File", "path", "file_path")
 
 
-def discover(settings, beacons: list[str]) -> list[SessionFile]:
+def discover(beacons: list[str]) -> list[SessionFile]:
     out = []
-    for app, host in APPS.items():
+    for app in APPS:
         base = os.path.join(config.scan_home(), ".gemini", app, "brain")
         for p in glob.glob(os.path.join(base, "*", ".system_generated", "logs", "transcript.jsonl")):
             sid = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(p))))
-            out.append(SessionFile(AGENT, p, base, host, sid))
+            out.append(SessionFile(AGENT, p, base, sid))
     return out
 
 

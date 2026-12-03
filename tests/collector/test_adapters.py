@@ -7,7 +7,7 @@ import pytest
 
 from paddock_member.collector import digest
 from paddock_member.collector.adapters import antigravity, claude_code, codex, gemini_cli
-from fixtures.sessions import settings, write_agy, write_claude, write_codex, write_gemini, write_jsonl
+from fixtures.sessions import write_agy, write_claude, write_codex, write_gemini, write_jsonl
 
 
 def _all_prompts(p):
@@ -24,7 +24,7 @@ def test_claude_normal_keeps_prompts_replies_tools_not_tool_output(env):
     assert p.turns[0].reply == "Pinned the clock; the test is stable."
     assert p.turns[0].tools["Edit"] == 1
     assert p.cwd == env.project and p.entrypoint == "cli"
-    text, _ = digest.build("claude_code", "cli@default", "interactive", p)
+    text, _ = digest.build("claude_code", "interactive", p)
     assert "TOOL OUTPUT MUST NOT APPEAR" not in text
     assert "src/app.py" in text and env.project not in text      # paths relative to the project
 
@@ -36,11 +36,12 @@ def test_claude_discovery_finds_every_config_dir_once(env):
     os.symlink(os.path.join(env.home, ".claude", "projects"), os.path.join(env.home, "alias-projects"))
     os.makedirs(os.path.join(env.home, ".claude-work"))
     os.symlink(os.path.join(env.home, ".claude", "projects"), os.path.join(env.home, ".claude-work", "projects"))
-    files = claude_code.discover(settings(), [])
+    files = claude_code.discover([])
     sids = sorted(f.session_id for f in files)
     assert sids == ["11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"]
-    hosts = {f.session_id[:1]: f.host for f in files}
-    assert hosts == {"1": "default", "2": "orca"}
+    roots = {f.session_id[:1]: f.root for f in files}
+    assert roots == {"1": os.path.realpath(os.path.join(env.home, ".claude")),
+                     "2": os.path.realpath(os.path.join(env.home, prof))}       # the Orca profile is its own root
 
 
 def test_claude_unknown_record_is_counted_not_fatal(env):
@@ -129,7 +130,7 @@ def test_codex_exec_is_automated_and_homes_deduplicated(env):
                         "sessions", "2026", "12", "01")
     os.makedirs(acct)
     os.link(a, os.path.join(acct, os.path.basename(a)))           # Orca hardlinks rollouts across homes
-    files = codex.discover(settings(), [])
+    files = codex.discover([])
     assert [f.session_id for f in files] == [sid]
     m = codex.peek(a)
     assert digest.session_kind("codex", m["entrypoint"], m["source"]) == "automated"

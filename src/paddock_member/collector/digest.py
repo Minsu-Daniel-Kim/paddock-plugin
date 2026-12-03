@@ -60,11 +60,11 @@ def render_turn(i: int, t: Turn, cwd: str | None, reply_max: int) -> str:
     return "\n".join(lines)
 
 
-def build(agent: str, launcher: str, kind: str, parsed: Parsed, label: str = "",
+def build(agent: str, kind: str, parsed: Parsed, label: str = "",
           max_chars: int = config.DIGEST_MAX_CHARS) -> tuple[str, list[str]]:
     """Return (redacted digest text, redaction types)."""
     cwd = parsed.cwd
-    header = [f"AGENT: {agent}", f"LAUNCHER: {launcher}", f"SESSION_KIND_HINT: {kind}",
+    header = [f"AGENT: {agent}", f"SESSION_KIND_HINT: {kind}",
               f"PROJECT_FOLDER: {os.path.basename(cwd.rstrip('/')) if cwd else 'unknown'}"]
     if parsed.first_ts and parsed.last_ts:
         header.append(f"TIME: {config.iso(parsed.first_ts)} .. {config.iso(parsed.last_ts)}")
@@ -123,8 +123,8 @@ def prompt_template(text: str | None) -> str:
 
 
 def job_key(agent: str, repo_key: str | None, first_prompt: str | None) -> str:
-    """Same agent + same repository + same first-prompt shape = one automated job (Daniel 2026-12-02:
-    grouped by repository, not by folder). Observed on this machine, automated runs use a new worktree or
+    """Same agent + same repository + same first-prompt shape = one automated job (grouped
+    by repository, not by folder). Observed on this machine, automated runs use a new worktree or
     temp folder per run (305 sessions in 89 folders in one day); worktrees of one repository share a
     repo_key, and sessions outside any repository group by prompt shape alone."""
     raw = f"{agent}\n{repo_key or ''}\n{prompt_template(first_prompt)}"
@@ -132,6 +132,6 @@ def job_key(agent: str, repo_key: str | None, first_prompt: str | None) -> str:
 
 
 def session_ref(agent: str, session_id: str) -> str:
-    """Content-free reference used in evidence.source.ref: "<agent>:<first 12 hex of sha256(session id)>"
-    (member-agent §7-1). No local path."""
+    """Content-free reference used in evidence.source.ref: "<agent>:<first 12 hex of sha256(session id)>".
+    No local path."""
     return f"{agent}:{hashlib.sha256(session_id.encode()).hexdigest()[:12]}"

@@ -1,4 +1,5 @@
-"""MBR-09: `paddock login` / `paddock logout` (member-agent §13.1, security-data §12.5, §12.6).
+"""MBR-09: `paddock login` / `paddock logout` (member-agent §13.1, security-data §12.5, §13.5; M11-06: notice v2,
+the operator-issued token path kept for the move to logins as `--token-stdin` / `--paste-token`).
 
 The real login code on a pseudo-terminal, the real `/usr/bin/security` on a throw-away keychain file, `consent.json`
 under a temporary HOME. The token is a synthetic sentinel of the real shape.
@@ -19,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from paddock_member import api
 from paddock_member.auth import accepted_notice_version, keychain, login, read_token, register
 from paddock_member.auth.consent import consent_path
 from paddock_member.auth.notice import NOTICE_TEXT, NOTICE_VERSION
@@ -58,15 +60,15 @@ def _files_hold(root: Path, text: str) -> list[str]:
 
 
 def test_MBR_09_notice_is_the_approved_block() -> None:
-    """MBR-09, security-data §12.6: the notice shown at login is the approved v1 block verbatim."""
+    """MBR-09, security-data §13.5: the notice shown at login is the approved v2 block verbatim."""
     spec_path = ROOT / "docs" / "specs" / "security-data.md"
     if not spec_path.exists():  # the public plugin repository ships without the server specs
         pytest.skip("security-data.md is only in the Paddock monorepo")
     spec = spec_path.read_text("utf-8")
-    section = spec[spec.index("### 12.6"):spec.index("### 12.7")]
+    section = spec[spec.index("### 13.5"):]
     block = re.search(r"```\n(.*?)```", section, re.S)
     assert block is not None and NOTICE_TEXT == block.group(1)
-    assert NOTICE_VERSION == 1
+    assert NOTICE_VERSION == 2
 
 
 def test_MBR_09_no_consent_stores_nothing(home: Path, test_keychain: Path, terminal: Terminal,
@@ -96,25 +98,27 @@ def test_MBR_09_hidden_prompt_and_stdin_to_keychain(home: Path, test_keychain: P
                                                     monkeypatch: pytest.MonkeyPatch,
                                                     capsys: pytest.CaptureFixture[str], way: str) -> None:
     """MBR-09: after `동의`, the token from the hidden prompt (not echoed) or from one stdin line goes to the
-    Keychain only; consent.json (mode 600) records notice version 1 and the origin, not the token; the screen and
-    the output do not show it."""
+    Keychain only; consent.json (mode 600) records notice version 2, the method and the origin, not the token; the
+    screen and the output do not show it."""
     token = _sentinel()
     if way == "token_stdin":
         monkeypatch.setattr("sys.stdin", __import__("io").StringIO(token + "\n"))
     assert _login_through(terminal, answer="동의", token=token, token_stdin=way == "token_stdin") == 0
     assert read_token(ORIGIN) == token
     record = json.loads(consent_path().read_text("utf-8"))
-    assert {k: record[k] for k in ("schema", "notice_version", "api_origin")} == {
-        "schema": 1, "notice_version": 1, "api_origin": ORIGIN}
-    assert accepted_notice_version() == 1
+    assert {k: record[k] for k in ("schema", "notice_version", "api_origin", "method")} == {
+        "schema": 1, "notice_version": 2, "api_origin": ORIGIN, "method": "terminal"}
+    assert accepted_notice_version() == 2
     assert stat.S_IMODE(consent_path().stat().st_mode) == 0o600
     out = capsys.readouterr()
+    assert login.OPERATOR_TOKEN_CONSENT_NOTE in out.err      # the server records consent at the next `paddock login`
     assert token not in terminal.drain() and token not in out.out + out.err
     assert _files_hold(home, token) == []
 
 
 @pytest.mark.parametrize("argv", [["login", "{t}"], ["login", "--token", "{t}"], ["login", "--token={t}"],
-                                  ["login", "--token-stdin", "{t}"]])
+                                  ["login", "--token-stdin", "{t}"], ["login", "--paste-token", "{t}"],
+                                  ["login", "--continue", "{t}"]])
 def test_MBR_09_token_argument_refused(home: Path, test_keychain: Path, capsys: pytest.CaptureFixture[str],
                                        argv: list[str]) -> None:
     """MBR-09: a token given as an argument is refused (exit 2) without being repeated, and nothing is stored."""
@@ -177,13 +181,55 @@ def test_MBR_09_token_absent_from_ps_and_files(home: Path, test_keychain: Path, 
     assert _files_hold(home, token) == []
 
 
-def test_MBR_09_logout_removes_item(home: Path, test_keychain: Path, terminal: Terminal,
-                                    capsys: pytest.CaptureFixture[str]) -> None:
-    """MBR-09: `paddock logout` removes the Keychain item and tells the member to ask for the token's revocation."""
-    assert _login_through(terminal, answer="동의", token=_sentinel()) == 0
+def test_MBR_09_logout_removes_item(login_server: Any, terminal: Terminal, capsys: pytest.CaptureFixture[str]) -> None:
+    """MBR-09: after `paddock logout` there is no Keychain item (the server revoked the token first: MBR-01)."""
+    origin = api.api_origin()
+    token = _sentinel()
+    login_server.members[token] = "11111111-1111-4111-8111-111111111111"
+    thread, rc = _run_in_thread(lambda: login.login(origin, token_stdin=False))
+    terminal.wait_for("> ")
+    terminal.type("동의\n")
+    terminal.wait_for("token (")
+    terminal.type(token + "\n")
+    thread.join(10)
+    assert rc == [0] and read_token(origin) == token
     parser = argparse.ArgumentParser(prog="paddock")
-    register(parser.add_subparsers(), origin=ORIGIN)
+    register(parser.add_subparsers())
     args = parser.parse_args(["logout"])
     assert args.func(args) == 0
+    assert read_token(origin) is None and login_server.revoked == [token]
+    assert "회수하고 Keychain에서 지웠어요" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [["login"], ["login", "--continue"]])
+def test_MBR_09_server_login_without_terminal_stores_nothing(login_server: Any, home: Path, no_terminal: None,
+                                                             capsys: pytest.CaptureFixture[str],
+                                                             argv: list[str]) -> None:
+    """MBR-09: `paddock login` with no terminal and no member's words, or `--continue` with nothing started, stores
+    nothing (no Keychain item, no consent.json) and sends nothing."""
+    parser = argparse.ArgumentParser(prog="paddock")
+    register(parser.add_subparsers())
+    args = parser.parse_args(argv)
+    assert args.func(args) in (1, 2)
+    assert login_server.requests == []
+    assert read_token(api.api_origin()) is None and keychain.read_poll_token(api.api_origin()) is None
+    assert not consent_path().exists()
+    assert "paddock login" in capsys.readouterr().err
+
+
+def test_release_build_never_moves_the_keychain(home: Path, test_keychain: Path, monkeypatch: pytest.MonkeyPatch,
+                                                capsys: pytest.CaptureFixture[str]) -> None:
+    """Audit C7: a release build does not let an environment variable choose where the member's token is kept. With
+    KEYCHAIN_ENV set it stores, reads and deletes nothing (neither in that file nor in the login keychain) and says why;
+    only a development build uses the named file."""
+    monkeypatch.setattr(api, "BUILD", "release")
+    for op in (lambda: keychain.store(ORIGIN, _sentinel()), lambda: keychain.read(ORIGIN),
+               lambda: keychain.delete(ORIGIN)):
+        with pytest.raises(keychain.KeychainError, match="keychain_env_not_allowed"):
+            op()
     assert read_token(ORIGIN) is None
-    assert "Nitro Paddock 담당자에게 token 회수를 요청하세요" in capsys.readouterr().err
+    monkeypatch.setattr(api, "BUILD", "dev")
+    token = _sentinel()
+    keychain.store(ORIGIN, token)
+    assert keychain.read(ORIGIN) == token
+    assert keychain.delete(ORIGIN) is True

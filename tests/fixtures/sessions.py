@@ -21,6 +21,7 @@ import pytest
 
 import paddock_member
 from paddock_member import api
+from paddock_member import config as member_config
 from paddock_member.collector import config, extract
 
 OLD = 3 * 3600          # "settled long ago" offset used by tests (> 30 min quiet)
@@ -39,7 +40,7 @@ class FakeAuth(types.ModuleType):
     def __init__(self):
         super().__init__("paddock_member.auth")
         self.token: str | None = TOKEN_A
-        self.notice: int | None = 1
+        self.notice: int | None = member_config.NOTICE_VERSION
         self.reads: list[str] = []
         self.logins = 0
 
@@ -101,14 +102,6 @@ def env(tmp_path, monkeypatch):
 @pytest.fixture
 def fake(env):
     return env.fake
-
-
-def settings(**kw) -> config.Settings:
-    s = config.Settings()
-    s.baseline = 0.0                      # tests decide what is history
-    for k, v in kw.items():
-        setattr(s, k, v)
-    return s
 
 
 def age(path: str, seconds_ago: float) -> None:
@@ -311,20 +304,18 @@ class FakeRunner:
         self.fail = fail
         self.calls = 0
 
-    def __call__(self, runner, prompt, schema, settings, model=None, timeout=None):
+    def __call__(self, runner, prompt, schema, model=None, timeout=None):
         self.calls += 1
         self.prompts.append((runner, prompt))
         if self.fail:
             raise extract.ExtractError(self.fail, "fake")
-        usage = {"in_tokens": 10, "out_tokens": 5, "cost_usd": 0.0, "model": model}
         if "blocked by the on-device secret scanner" in prompt:
             self.rewrites += 1
-            d = self.rewrite(json.loads(prompt.split("\n")[-2])) if self.rewrite else good_batch(["x"])["drafts"][0]
-            return d, usage
+            return self.rewrite(json.loads(prompt.split("\n")[-2])) if self.rewrite else good_batch(["x"])["drafts"][0]
         if "\nNOTES:\n" in prompt:
             ids = [n["note_id"] for n in json.loads(prompt.rsplit("\nNOTES:\n", 1)[1])]
-            return (self.batch(ids) if self.batch else good_batch(ids)), usage
-        return json.loads(json.dumps(self.note)), usage
+            return self.batch(ids) if self.batch else good_batch(ids)
+        return json.loads(json.dumps(self.note))
 
     def note_prompts(self) -> list[tuple[str, str]]:
         return [(r, p) for r, p in self.prompts if "\nDIGEST:\n" in p]

@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from fixtures.sessions import (OLD, age, claude_records, settings, write_agy, write_claude, write_codex, write_gemini,
+from fixtures.sessions import (OLD, age, claude_records, write_agy, write_claude, write_codex, write_gemini,
                                write_jsonl, write_marker, write_policy)
 from paddock_member.collector import config, switches
 from paddock_member.collector import pipeline as collector
@@ -15,8 +15,8 @@ from paddock_member.collector.ledger import Ledger
 
 
 def run(**kw):
-    s = kw.pop("s", None) or settings()
-    return collector.run(trigger="test", settings=s, **kw)
+    kw.setdefault("baseline", 0.0)
+    return collector.run(**kw)
 
 
 def statuses():
@@ -46,7 +46,7 @@ def test_four_agents_settled_sessions_become_chunks(env):
     st = run()
     assert st["chunks"] == 4
     assert {c["agent"] for c in chunks()} == {"claude_code", "codex", "gemini_cli", "antigravity"}
-    assert all(c["digest_chars"] <= config.DIGEST_MAX_CHARS for c in chunks())
+    assert all(len(c["digest"]) <= config.DIGEST_MAX_CHARS for c in chunks())
 
 
 def test_session_active_less_than_30_minutes_ago_stays_open(env):
@@ -82,10 +82,10 @@ def test_long_open_session_checkpoints_after_40_prompts(env):
 
 def test_history_before_baseline_is_not_read(env, monkeypatch):
     write_claude(env, sid="old", ago=5 * 3600)
-    s = settings(baseline=time.time() - 3600)
+    baseline = time.time() - 3600
     called = []
     monkeypatch.setattr(claude_code, "parse", lambda *a: called.append(a))
-    run(s=s)
+    run(baseline=baseline)
     assert statuses()[("claude_code", "old")] == "baseline" and called == []
 
 
@@ -162,7 +162,7 @@ def test_dry_run_writes_nothing(env):
     write_claude(env, sid="c1")
     os.makedirs(config.marks_dir(), exist_ok=True)
     open(os.path.join(config.marks_dir(), "1-m.json"), "w").write("{}")
-    collector.run(trigger="dry", dry=True, settings=settings())
+    collector.run(dry=True, baseline=0.0)
     assert not os.path.exists(config.ledger_path())
     assert os.listdir(config.marks_dir()) == ["1-m.json"]
 
@@ -187,6 +187,15 @@ def test_extraction_sessions_are_not_collected(env):
     assert st[("claude_code", "x1")] == "self" and st[("antigravity", "x2")] == "self"
     assert st[("claude_code", "x3")] == "policy_off"
     assert [c["sid"] for c in chunks()] == ["h1"]
+
+
+def test_sessions_left_by_the_old_test_build_are_not_collected(env):
+    write_claude(env, sid="p1", turns=[(config.OLD_SENTINELS[0] + "\nYou read a digest...", "{}")])
+    write_claude(env, sid="h2", turns=[("Normal work on the parser", "ok")])
+    run()
+    st = statuses()
+    assert st[("claude_code", "p1")] == "self" and st[("claude_code", "h2")] == "processed"
+    assert [c["sid"] for c in chunks()] == ["h2"]
 
 
 # ----------------------------------------------------------------------------- project policy

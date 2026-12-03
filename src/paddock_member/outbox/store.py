@@ -1,4 +1,4 @@
-"""Outbox: drafts waiting for the member, and their sending state (member-agent §13.2, §13.6).
+"""Outbox: drafts waiting for the member, and their sending state.
 
 One file per draft, `~/.nitro/paddock/outbox/<draft_id>.json` (600), written atomically. A draft is
 
@@ -16,6 +16,14 @@ re-approval needed), dropped (member, folder off, server refusal: reason code on
 `content_hash` is sha256 of the canonical JSON of `contribute_context` (what is sent). The member sees its first 8
 hex and must name them when approving; an approval whose hash differs from the current content is void. The token
 itself is never stored here, only its fingerprint (api.token_fingerprint).
+
+The groups a contribution is shared with (its audience) are part of what the member approves. An approval names
+either an audience, the sorted IDs of the member's groups (`approval.audience_group_ids`, sent as
+`audience_group_ids`), or none (`null`: the server's default, every group of the member whose sharing is `auto` at
+that moment; what earlier versions of this client sent). With an audience the hash is sha256 of the canonical JSON of
+`{"audience_group_ids": [sorted ids], "contribute_context": ...}` (`audience_hash`), so the same draft has another
+`<id>@<hash8>` for each audience, and changing the audience voids the approval like changing the content does.
+`approval.audience_slugs` keeps the group names the member saw, for display only.
 """
 from __future__ import annotations
 
@@ -30,7 +38,6 @@ from contextlib import contextmanager
 
 from .. import config
 
-WAITING = ("pending", "quarantined")
 ACTIVE = ("approved", "sending")
 _ID = re.compile(r"^[0-9a-f]{6,32}$")
 _REF = re.compile(r"^([0-9a-f]{6,32})@([0-9a-f]{8})$")
@@ -44,21 +51,29 @@ def content_hash(payload: dict) -> str:
     return hashlib.sha256(canonical(payload).encode("utf-8")).hexdigest()
 
 
-def hash8(draft: dict) -> str:
-    return content_hash(draft["contribute_context"])[:8]
+def audience_hash(payload: dict, audience: list[str] | None) -> str:
+    """The hash an approval binds: the content alone for the server's default audience (`None`), else the content and
+    the sorted group IDs."""
+    if audience is None:
+        return content_hash(payload)
+    return content_hash({"audience_group_ids": sorted(audience), "contribute_context": payload})
 
 
-def ref(draft: dict) -> str:
-    return f"{draft['draft_id']}@{hash8(draft)}"
+def hash8(draft: dict, audience: list[str] | None = None) -> str:
+    return audience_hash(draft["contribute_context"], audience)[:8]
+
+
+def ref(draft: dict, audience: list[str] | None = None) -> str:
+    return f"{draft['draft_id']}@{hash8(draft, audience)}"
 
 
 def parse_ref(text: str) -> tuple[str, str] | None:
-    m = _REF.match((text or "").strip().lower())
+    m = _REF.fullmatch((text or "").strip().lower())
     return (m.group(1), m.group(2)) if m else None
 
 
 def _path(draft_id: str) -> str:
-    if not _ID.match(draft_id or ""):
+    if not _ID.fullmatch(draft_id or ""):
         raise ValueError("bad draft id")
     return os.path.join(config.outbox_dir(), f"{draft_id}.json")
 
@@ -121,10 +136,6 @@ def all_drafts() -> list[dict]:
                 out.append(d)
     out.sort(key=lambda d: (d.get("created_at") or 0, d["draft_id"]))
     return out
-
-
-def count(states=WAITING) -> int:
-    return sum(1 for d in all_drafts() if d.get("state") in states)
 
 
 @contextmanager

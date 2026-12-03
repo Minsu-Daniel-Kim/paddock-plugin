@@ -1,10 +1,9 @@
-"""The two extraction prompts and their output schemas. Daniel reviews these before they run on his data
-(REVIEW-prompts-and-setup.md is generated from this file: `p1b-collector print-prompts`).
+"""The two extraction prompts and their output schemas.
 
-Prompt version "card-v3" (Daniel 2026-12-02, M4-18): the card-v2 prompts with the wording generalized (no
+Prompt version "card-v3": the card-v2 prompts with the wording generalized (no
 community name, "AI agent session" for "coding-agent session"); schemas, rules and fields unchanged.
 
-Prompt version "card-v2" (Daniel 2026-12-02, P-1b "맥락 카드 재실행"): every item is a context card
+Prompt version "card-v2": every item is a context card
 (context, what, how, status, talk_to_me_if), grouped under the member's projects, and the member's own
 dev setup, environment errors and chores are left out. The graph fields of contribute_context v1 (label,
 predicate, object type, status) are still produced; the card is rendered into `description` by code in a
@@ -135,7 +134,7 @@ NOTE_SCHEMA = {
     },
 }
 
-# category -> (predicate, allowed object types, allowed graph status values or None)  knowledge-engine §2.2
+# category -> (predicate, allowed object types, allowed graph status values or None), as the server's graph accepts them
 PREDICATES = {
     "interests": [("EXPLORING", ["Topic", "Technology"], None)],
     "resources": [("SHARED", ["Resource"], None)],
@@ -146,7 +145,7 @@ PREDICATES = {
                  ("USED", ["Technology"], None)],
 }
 
-# Card status -> graph status of the predicates that carry one (action-engine §6.1 F-1). Code derives the
+# Card status -> graph status of the predicates that carry one. Code derives the
 # graph status so the model only states the card status once.
 GRAPH_STATUS = {
     "BUILDING": {"active": "active", "open": "active", "paused": "paused", "done": "done", "solved": "done"},

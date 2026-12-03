@@ -66,12 +66,12 @@ def test_MBR_13_redirect_refused_no_auth_forwarded(env, server, monkeypatch, tar
     particular no Authorization header; the approved draft stays unsent."""
     other = FakeServer()
     try:
+        monkeypatch.chdir(env.project)
+        ref = queue_request(monkeypatch)                 # queued (and its groups asked) before the redirects start
         server.redirect_to = other.url if target == "other_host" else other.url.replace("127.0.0.1", "localhost")
         with pytest.raises(api.ApiError) as e:
             api.Api().me()
         assert e.value.kind == "redirect" and e.value.status == 302
-        monkeypatch.chdir(env.project)
-        ref = queue_request(monkeypatch)
         results, _ = send.approve([ref])
         assert results[0][1] == "server_unreachable"
         assert other.requests == []
@@ -79,6 +79,37 @@ def test_MBR_13_redirect_refused_no_auth_forwarded(env, server, monkeypatch, tar
         assert store.load(ref.split("@")[0])["state"] == "pending"
     finally:
         other.stop()
+
+
+def test_MBR_13_offline_is_only_not_delivered(env, server, monkeypatch):
+    """MBR-13 (M11-18): only a request that never reached the server (connection refused, TLS refused) is marked
+    `offline` for the sandbox hint; a redirect, any 4xx or 5xx answer, and a POST whose answer was lost (it may have
+    arrived: `unknown_result`) are not."""
+    def kind(call):
+        api.reset_offline()
+        with pytest.raises(api.ApiError) as e:
+            call()
+        return e.value.kind, api.offline_seen()
+
+    server.redirect_to = "https://elsewhere.invalid"
+    assert kind(api.Api().me) == ("redirect", False)
+    server.redirect_to = None
+    for status, expected in ((403, "forbidden"), (404, "not_found"), (500, "unavailable"), (503, "unavailable")):
+        server.raw_error = (status, {"error": {"code": "synthetic"}})
+        assert kind(api.Api().me) == (expected, False)
+    server.raw_error = None
+    server.lose_next_response = True
+    assert kind(lambda: api.Api().contribute({"schema": 1})) == ("unknown_result", False)
+    tls = FakeServer(https=True)                          # its certificate is not trusted here: the handshake fails
+    try:
+        monkeypatch.setenv("PADDOCK_API_URL", tls.url)
+        assert kind(api.Api().me) == ("offline", True)
+    finally:
+        tls.stop()
+    server.go_offline()
+    monkeypatch.setenv("PADDOCK_API_URL", server.url)
+    assert kind(api.Api().me) == ("offline", True)
+    api.reset_offline()
 
 
 def test_MBR_13_secret_draft_not_sent(env, server, monkeypatch, capsys):
@@ -92,7 +123,7 @@ def test_MBR_13_secret_draft_not_sent(env, server, monkeypatch, capsys):
     d = store.load(did)
     d["contribute_context"]["evidence"][0]["summary"] = f"token {GH}"
     store.save(d)
-    results, _ = send.approve([store.ref(d)])
+    results, _ = send.approve([store.ref(d, [])])
     assert results[0][1] == "blocked"
     d = store.load(did)                                        # as if approved by an older build without the check
     d["approval"] = {"content_hash": store.content_hash(d["contribute_context"]), "api_origin": server.url,
@@ -127,8 +158,9 @@ def test_MBR_13_not_logged_in_sends_nothing(env, server, monkeypatch, capsys):
     monkeypatch.chdir(env.project)
     ref = queue_request(monkeypatch)
     env.auth.token = None
+    before = len(server.requests)
     assert cli.main(["outbox", "approve", ref]) == 1
-    assert "로그인 필요" in capsys.readouterr().out and server.requests == []
+    assert "로그인 필요" in capsys.readouterr().out and server.requests[before:] == []
 
 
 def test_MBR_13_request_keeps_only_contract_fields(env, server, monkeypatch, capsys):

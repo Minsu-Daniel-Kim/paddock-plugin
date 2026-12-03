@@ -1,11 +1,11 @@
 [project]
 name = "paddock-member"
-version = "0.1.1"
+version = "0.2.0"
 description = "Paddock member client: collector, member CLI, hook installer (macOS)"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
-# Runtime dependencies stay empty on purpose (stdlib only, ADR-020 [020.7]). tests/install/test_trust.py enforces it.
+# Runtime dependencies stay empty on purpose (standard library only). tests/install/test_trust.py enforces it.
 dependencies = []
 
 [project.urls]
@@ -17,11 +17,11 @@ Repository = "https://github.com/Minsu-Daniel-Kim/paddock-plugin"
 paddock = "paddock_member.cli:main"
 
 [dependency-groups]
-# Same pin as the server package (BAN-25).
+# Exact pin.
 dev = ["pytest==9.2.0"]
 
 [build-system]
-# Same backend and pin as the server package (pyproject.toml at the repo root, M2-20).
+# Exact pin of the build backend.
 requires = ["uv_build==0.13.12"]
 build-backend = "uv_build"
 

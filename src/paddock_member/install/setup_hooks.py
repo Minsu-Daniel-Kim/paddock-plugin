@@ -1,29 +1,31 @@
-"""`setup` / `uninstall`: install the signal hooks for the four agents, showing every change first (member-agent
-§9, §13.7; ported from P-1b `setup_hooks.py`).
+"""`setup` / `uninstall`: install the signal hooks for the four agents, showing every change first.
 
 `plan()` lists, for every file, the exact unified diff (JSON files) and the exact commands (Claude Code plugin and
 Gemini CLI extension installs, which the official `claude plugin` and `gemini extensions` CLIs perform). `apply()` backs every file up under
 ~/.nitro/paddock/backups/<timestamp>/ before writing and records a manifest. Uninstall removes only our entries (other
 changes made since are kept) and runs the matching `claude plugin uninstall` / `marketplace remove` commands.
 
-Order (member-agent §13.2): the member settings file (`ask_before_send: true`) and the folder policy answer
-(`[016.4]`) are written first, before any hook.
+Order: the member settings file (`ask_before_send: true`) and the folder policy answer (the company-folder
+question) are written first, before any hook.
 
 What is installed (every hook runs `paddock hook <agent> <event>`; the Codex, Gemini settings and Antigravity hooks
 use the absolute path of the installed CLI, and their text never changes between versions, so Codex hook trust survives
 updates):
-- Claude Code (M4-16): plugin `paddock` from the plugin repository itself, at this CLI's release tag:
+- Claude Code: plugin `paddock` from the plugin repository itself, at this CLI's release tag:
   `claude plugin marketplace add <owner>/<repo>@v<version>`, then `claude plugin install` and `claude plugin update`,
-  per Claude config dir. The plugin (hooks SessionStart, Stop, SessionEnd, PreCompact; skill paddock; userConfig
+  per Claude config dir. The plugin (hooks SessionStart, UserPromptSubmit, Stop, SessionEnd, PreCompact; skill
+  paddock; userConfig
   auto_collect / ask_before_send; `bin/paddock`, the launcher that finds the installed CLI) lives at the top of the
   repository (`.claude-plugin/marketplace.json`, `plugins/paddock/`), so the member reviews what runs. No permission
-  rule is added anywhere: `outbox approve` and `settings set` always go through the agent's normal permission prompt
-  (MBR-10).
-- Codex: <CODEX_HOME>/hooks.json, Stop + SessionStart, for every CODEX_HOME found.
+  rule is added anywhere: `outbox approve` and `settings set` always go through the agent's normal permission prompt.
+- Codex: <CODEX_HOME>/hooks.json, Stop + SessionStart + UserPromptSubmit, for every CODEX_HOME found.
 - Gemini CLI: ~/.gemini/settings.json named hooks paddock-member-AfterAgent / -SessionEnd, plus a small extension
-  (settings, SessionStart hook; `gemini-extension.json` and `hooks/hooks.json` at the repository root) installed with
-  `gemini extensions install <repository> --ref v<version>`.
-- Antigravity: ~/.gemini/config/hooks.json key "paddock-member": Stop + SessionStart.
+  (settings, SessionStart and BeforeAgent hooks; `gemini-extension.json` and `hooks/hooks.json` at the repository
+  root) installed with `gemini extensions install <repository> --ref v<version>`.
+- Antigravity: ~/.gemini/config/hooks.json key "paddock-member": Stop + SessionStart + PreInvocation.
+
+SessionStart and the prompt events (UserPromptSubmit, BeforeAgent, PreInvocation) also check the Paddock inbox with
+one short request to the Paddock server (`inbox/live.py`); the other hooks never use the network.
 
 The repository and tag come from this package's own metadata (`[project.urls] Repository` in pyproject.toml and the
 version), so the plugin and the extension are always the release this CLI came from.
@@ -56,6 +58,8 @@ PLUGIN_ID = f"{TAG}@{MARKETPLACE}"
 LEGACY_MARKETPLACES = ("paddock-nitro",)
 DIST = "paddock-member"
 _AGENTS = "claude_code|codex|gemini_cli|antigravity"
+CODEX_EVENTS = ("Stop", "SessionStart", "UserPromptSubmit")
+ANTIGRAVITY_EVENTS = ("Stop", "SessionStart", "PreInvocation")
 _OURS_CMD = re.compile(r"^(?:'[^']*/paddock'|\S*/paddock|paddock) hook (?:" + _AGENTS + r") [A-Za-z]+$")
 
 
@@ -92,7 +96,7 @@ def _without_ours(groups) -> list:
 def merge_codex(doc: dict, bin_path: str) -> dict:
     doc = json.loads(json.dumps(doc or {}))
     hooks = doc.setdefault("hooks", {})
-    for ev in ("Stop", "SessionStart"):
+    for ev in CODEX_EVENTS:
         groups = _without_ours(hooks.get(ev, []))
         groups.append({"hooks": [{"type": "command", "command": hook_cmd(bin_path, "codex", ev), "timeout": 5}]})
         hooks[ev] = groups
@@ -114,8 +118,26 @@ def merge_gemini_settings(doc: dict, bin_path: str) -> dict:
 def merge_antigravity(doc: dict, bin_path: str) -> dict:
     doc = json.loads(json.dumps(doc or {}))
     doc[HOOK_KEY] = {ev: [{"type": "command", "command": hook_cmd(bin_path, "antigravity", ev), "timeout": 5}]
-                     for ev in ("Stop", "SessionStart")}
+                     for ev in ANTIGRAVITY_EVENTS}
     return doc
+
+
+def installed_events() -> list[tuple[str, str, list[str]]]:
+    """(agent, file, events with our hook) for the hook files `setup` writes, for `paddock doctor`."""
+    out = []
+    for kind, path in json_targets():
+        doc, err = _read_json(path)
+        if err or doc is None:
+            continue
+        if kind == "antigravity":
+            ours = doc.get(HOOK_KEY) if isinstance(doc.get(HOOK_KEY), dict) else {}
+            events = sorted(ev for ev, hs in ours.items() if isinstance(hs, list) and any(_is_ours(h) for h in hs))
+        else:
+            hooks = doc.get("hooks") if isinstance(doc.get("hooks"), dict) else {}
+            events = sorted(ev for ev, groups in hooks.items() if isinstance(groups, list) and any(
+                _is_ours(h) for g in groups if isinstance(g, dict) for h in (g.get("hooks") or [])))
+        out.append((kind, path, events))
+    return out
 
 
 def remove_ours(kind: str, doc: dict) -> dict:
@@ -159,10 +181,10 @@ def _dump(doc: dict) -> str:
     return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
 
 
-def json_targets(settings) -> list[tuple[str, str]]:
+def json_targets() -> list[tuple[str, str]]:
     home = config.scan_home()
     out = []
-    for h, _host in codex.homes(settings, []):
+    for h in codex.homes([]):
         if os.path.isdir(h):
             out.append(("codex", os.path.join(os.path.realpath(h), "hooks.json")))
     seen = set()
@@ -173,9 +195,9 @@ def json_targets(settings) -> list[tuple[str, str]]:
     return out
 
 
-def claude_config_dirs(settings) -> list[str]:
+def claude_config_dirs() -> list[str]:
     seen, out = set(), []
-    for d, _host in claude_code.config_dirs(settings, []):
+    for d in claude_code.config_dirs([]):
         r = os.path.realpath(os.path.expanduser(d))
         if r not in seen and os.path.isdir(r):
             seen.add(r)
@@ -218,11 +240,11 @@ def claude_commands(cfg_dir: str, remove: bool = False) -> list[list[str]]:
     repo, tag = release()
     sw = member_config.load()
     # --config writes pluginConfigs, so /config shows the same values as config.json from the start
-    # (P-1b observed: without it, Claude Code exports no CLAUDE_PLUGIN_OPTION_* variable to the hooks).
+    # (observed: without it, Claude Code exports no CLAUDE_PLUGIN_OPTION_* variable to the hooks).
     cfg = [x for k in member_config.SWITCHES for x in ("--config", f"{k}={'true' if sw.get(k) else 'false'}")]
     # `marketplace add` with a new ref re-points an existing marketplace of the same name; `install` is a no-op when
     # the plugin is already installed, so `update` moves it to the version at the new ref (both observed with
-    # Claude Code 2.1.334, M4-16).
+    # Claude Code 2.1.334).
     return [*legacy,
             ["claude", "plugin", "marketplace", "add", f"{github_slug(repo)}@{tag}", "--scope", "user"],
             ["claude", "plugin", "install", PLUGIN_ID, "--scope", "user", *cfg],
@@ -253,7 +275,7 @@ def _text(path: str) -> str:
 
 def _paddock_changes(off_folders: list[str], notes: list[str]) -> list[dict]:
     """The member settings file (created with the launch defaults when missing) and the folder policy answer. Both
-    come first so that no hook ever runs before `ask_before_send: true` is on disk (member-agent §13.2)."""
+    come first so that no hook ever runs before `ask_before_send: true` is on disk."""
     out = []
     cp = member_config.config_path()
     if not os.path.exists(cp):
@@ -282,11 +304,11 @@ def _paddock_changes(off_folders: list[str], notes: list[str]) -> list[dict]:
     return out
 
 
-def plan(settings, bin_path: str, remove: bool = False, off_folders: list[str] | None = None) -> dict:
+def plan(bin_path: str, remove: bool = False, off_folders: list[str] | None = None) -> dict:
     changes, notes = [], []
     if not remove:
         changes += _paddock_changes(list(off_folders or []), notes)
-    for kind, path in json_targets(settings):
+    for kind, path in json_targets():
         doc, err = _read_json(path)
         if err:
             notes.append(f"{path}: {err}")
@@ -300,16 +322,17 @@ def plan(settings, bin_path: str, remove: bool = False, off_folders: list[str] |
         if before != after:
             changes.append({"kind": kind, "path": path, "before": before, "after": after})
     commands = []
-    for d in claude_config_dirs(settings):
+    for d in claude_config_dirs():
         for c in claude_commands(d, remove):
             commands.append({"env": {"CLAUDE_CONFIG_DIR": d}, "argv": c, "settings": os.path.join(d, "settings.json")})
     if os.path.isdir(os.path.join(config.scan_home(), ".gemini")):
         for c in gemini_commands(remove):
             commands.append({"env": {}, "argv": c, "settings": None})
     if not remove and any(c["kind"] == "codex" for c in changes):
-        notes.append("Codex runs a new hook only after you review it: open Codex, type /hooks and trust the two "
-                     "paddock hooks (developers.openai.com/codex/hooks, 'Review and trust hooks'). The hook "
-                     "text never changes between versions, so this is needed once.")
+        notes.append("Codex runs a new hook only after you review it: open Codex, type /hooks and trust the three "
+                     "paddock hooks (developers.openai.com/codex/hooks, 'Review and trust hooks'). Until then Codex "
+                     "skips them without a warning. The hook text does not change between versions, so this is "
+                     "needed once for each new hook.")
     return {"changes": changes, "commands": commands, "notes": notes}
 
 
@@ -317,9 +340,6 @@ def render(p: dict) -> str:
     out = []
     for c in p["changes"]:
         out.append(f"=== {c['kind']}: {c['path']}")
-        if c["after"] is None:
-            out.append("(file will be deleted)")
-            continue
         out.extend(difflib.unified_diff(c["before"].splitlines(), c["after"].splitlines(),
                                         fromfile=c["path"] + " (now)", tofile=c["path"] + " (after)", lineterm=""))
     for c in p["commands"]:
@@ -345,10 +365,6 @@ def apply(p: dict, bin_path: str, remove: bool = False, runner=subprocess.run) -
             dst = os.path.join(bdir, path.strip("/").replace("/", "__"))
             shutil.copy2(path, dst)
             log.append(f"backup {path} -> {dst}")
-        if c["after"] is None:
-            os.unlink(path)
-            log.append(f"deleted {path}")
-            continue
         if c["kind"] in ("paddock_config", "paddock_policy"):
             member_config.write_json_atomic(path, json.loads(c["after"]))
             log.append(f"wrote {path}")

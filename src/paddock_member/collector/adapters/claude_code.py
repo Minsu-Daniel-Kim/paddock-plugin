@@ -1,7 +1,7 @@
 """Claude Code: <config dir>/projects/<encoded cwd>/<session id>.jsonl (one file per session).
 
 Config dirs: ~/.claude, $CLAUDE_CONFIG_DIR, Orca profiles (~/Library/Application Support/orca/
-claude-profiles/*/home), ~/.claude-*, config.json extra_roots, and dirs reported by hook markers.
+claude-profiles/*/home), ~/.claude-*, and dirs reported by hook markers.
 Several config dirs may share one projects/ folder through a symlink; they are read once.
 Record shape (observed on this machine, Claude Code 2.1.334; the format is not a public contract):
 one JSON object per line with `type` (user, assistant, and ~20 internal kinds that are ignored),
@@ -27,41 +27,36 @@ _FILE_KEYS = ("file_path", "path", "notebook_path")
 _TAG_ONLY = re.compile(r"^\s*<([a-z-]+)>")
 
 
-def config_dirs(settings, beacons: list[str]) -> list[tuple[str, str]]:
-    """(config dir, host) candidates; host is 'orca' for Orca profiles, else 'default'."""
-    out: list[tuple[str, str]] = []
-    out.append((os.path.join(config.scan_home(), ".claude"), "default"))
+def config_dirs(beacons: list[str]) -> list[str]:
+    """Config dir candidates (they may not exist)."""
+    out = [os.path.join(config.scan_home(), ".claude")]
     env = os.environ.get("CLAUDE_CONFIG_DIR")
     if env:
-        out.append((env, "orca" if "/orca/claude-profiles/" in env else "default"))
-    for d in sorted(home_glob("Library/Application Support/orca/claude-profiles/*/home")):
-        out.append((d, "orca"))
-    for d in sorted(home_glob(".claude-*")):
-        if os.path.isdir(d):
-            out.append((d, "default"))
-    for d in (settings.extra_roots or {}).get(AGENT, []) + beacons:
-        out.append((os.path.expanduser(d), "orca" if "/orca/claude-profiles/" in d else "default"))
+        out.append(env)
+    out += sorted(home_glob("Library/Application Support/orca/claude-profiles/*/home"))
+    out += [d for d in sorted(home_glob(".claude-*")) if os.path.isdir(d)]
+    out += [os.path.expanduser(d) for d in beacons]
     return out
 
 
-def discover(settings, beacons: list[str]) -> list[SessionFile]:
-    owners: dict[str, tuple[str, str]] = {}    # real projects/ path -> (config dir, host)
-    aliases: dict[str, tuple[str, str]] = {}
-    for cfg, host in config_dirs(settings, beacons):
+def discover(beacons: list[str]) -> list[SessionFile]:
+    owners: dict[str, str] = {}    # real projects/ path -> config dir
+    aliases: list[str] = []        # projects/ folders reached through a symlink
+    for cfg in config_dirs(beacons):
         proj = os.path.join(cfg, "projects")
         if not os.path.isdir(proj):
             continue
         real = os.path.realpath(proj)
         if real == os.path.join(os.path.realpath(cfg), "projects"):
-            owners.setdefault(real, (os.path.realpath(cfg), host))
+            owners.setdefault(real, os.path.realpath(cfg))
         else:
-            aliases.setdefault(real, (os.path.realpath(cfg), host))
-    for real, v in aliases.items():
-        owners.setdefault(real, (os.path.dirname(real), v[1]))
+            aliases.append(real)
+    for real in aliases:
+        owners.setdefault(real, os.path.dirname(real))
     out = []
-    for real, (root, host) in owners.items():
+    for real, root in owners.items():
         for p in glob.glob(os.path.join(real, "*", "*.jsonl")):
-            out.append(SessionFile(AGENT, p, root, host, os.path.splitext(os.path.basename(p))[0]))
+            out.append(SessionFile(AGENT, p, root, os.path.splitext(os.path.basename(p))[0]))
     return out
 
 

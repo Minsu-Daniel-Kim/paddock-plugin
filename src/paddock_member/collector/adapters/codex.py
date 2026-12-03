@@ -1,7 +1,7 @@
 """Codex: <CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*.jsonl (one file per thread).
 
 CODEX_HOMEs: ~/.codex, $CODEX_HOME, Orca accounts (~/Library/Application Support/orca/codex-accounts/*/home,
-orca/codex-runtime-home/home), config.json extra_roots, hook markers.
+orca/codex-runtime-home/home), hook markers.
 Record shape (observed, codex-cli 0.171.0; the hooks docs say the transcript format may change):
 {timestamp, type, payload}. `session_meta.payload` has id, cwd, originator (codex-tui, codex_exec),
 source ("cli", "exec" or {"subagent": ...}). Human prompts: `event_msg` item_completed items of type
@@ -27,10 +27,6 @@ except Exception:  # noqa: BLE001
     _zstd = None
 
 
-def zstd_available() -> bool:
-    return _zstd is not None
-
-
 def _open_zst(path: str) -> bytes:
     if _zstd is None:
         raise OSError("compression.zstd not available")
@@ -42,26 +38,24 @@ def opener_for(path: str):
     return _open_zst if path.endswith(".zst") else None
 
 
-def homes(settings, beacons: list[str]) -> list[tuple[str, str]]:
+def homes(beacons: list[str]) -> list[str]:
+    """CODEX_HOME candidates (they may not exist)."""
     from .. import config
-    out = [(os.path.join(config.scan_home(), ".codex"), "default")]
+    out = [os.path.join(config.scan_home(), ".codex")]
     env = os.environ.get("CODEX_HOME")
     if env:
-        out.append((env, "orca" if "/orca/" in env else "default"))
-    for d in sorted(home_glob("Library/Application Support/orca/codex-accounts/*/home")):
-        out.append((d, "orca"))
-    for d in home_glob("Library/Application Support/orca/codex-runtime-home/home"):
-        out.append((d, "orca"))
-    for d in (settings.extra_roots or {}).get(AGENT, []) + beacons:
-        out.append((os.path.expanduser(d), "orca" if "/orca/" in d else "default"))
+        out.append(env)
+    out += sorted(home_glob("Library/Application Support/orca/codex-accounts/*/home"))
+    out += home_glob("Library/Application Support/orca/codex-runtime-home/home")
+    out += [os.path.expanduser(d) for d in beacons]
     return out
 
 
-def discover(settings, beacons: list[str]) -> list[SessionFile]:
+def discover(beacons: list[str]) -> list[SessionFile]:
     seen = set()
     sids: set = set()
     out = []
-    for home, host in homes(settings, beacons):
+    for home in homes(beacons):
         real = os.path.realpath(home)
         if real in seen or not os.path.isdir(os.path.join(real, "sessions")):
             continue
@@ -74,7 +68,7 @@ def discover(settings, beacons: list[str]) -> list[SessionFile]:
             if sid in sids:      # observed: Orca hardlinks the same rollout into several CODEX_HOMEs
                 continue
             sids.add(sid)
-            out.append(SessionFile(AGENT, p, real, host, sid))
+            out.append(SessionFile(AGENT, p, real, sid))
     return out
 
 

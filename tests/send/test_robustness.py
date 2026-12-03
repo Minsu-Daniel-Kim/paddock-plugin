@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from fixtures.sessions import approve_without_sending, good_batch, queue_request, settings, write_claude
+from fixtures.sessions import approve_without_sending, good_batch, queue_request, write_claude
 from paddock_member import api, cli
 from paddock_member.collector import pipeline as collector
 from paddock_member.collector import switches
@@ -20,8 +20,8 @@ def test_MBR_04_same_draft_twice_one_contribution(env, server, monkeypatch):
     """MBR-04: the same draft processed twice (collector rerun, approve twice, resend) is one contribution."""
     auto_mode()
     write_claude(env, sid="s1")
-    collector.run(trigger="t", settings=settings(), force_batch=True)
-    collector.run(trigger="t", settings=settings(), force_batch=True)
+    collector.run(baseline=0.0, force_batch=True)
+    collector.run(baseline=0.0, force_batch=True)
     [d] = store.all_drafts()
     assert d["state"] == "sent" and server.stored() == 1 and len(server.contribution_posts()) == 1
     d["state"], d["result"] = "approved", None                  # e.g. a crash lost the "sent" mark
@@ -59,13 +59,13 @@ def test_MBR_04_offline_then_online_sends_once(env, server):
     server.go_offline()
     write_claude(env, sid="s1")
     t = time.time()
-    collector.run(trigger="t", settings=settings(), force_batch=True, now=t)
+    collector.run(baseline=0.0, force_batch=True, now=t)
     [d] = store.all_drafts()
     assert stats_offline_stop(d) and server.requests == []
-    collector.run(trigger="t", settings=settings(), now=t + 60)  # still offline
+    collector.run(baseline=0.0, now=t + 60)  # still offline
     server.go_online()
-    collector.run(trigger="t", settings=settings(), now=t + 120)
-    collector.run(trigger="t", settings=settings(), now=t + 7200)
+    collector.run(baseline=0.0, now=t + 120)
+    collector.run(baseline=0.0, now=t + 7200)
     assert len(server.contribution_posts()) == 1 and store.load(d["draft_id"])["state"] == "sent"
 
 
@@ -103,7 +103,7 @@ def test_MBR_04_401_stops_and_doctor_shows(env, server, capsys):
     env.fake.batch = lambda ids: good_batch(ids, label=f"Topic {ids[0][:6]}")
     write_claude(env, sid="s1")
     write_claude(env, sid="s2", turns=[("Another task", "Done.")])
-    stats = collector.run(trigger="t", settings=settings(), force_batch=True)
+    stats = collector.run(baseline=0.0, force_batch=True)
     assert stats["send"]["stopped"] == "unauthenticated" and server.contribution_posts() == []
     assert {d["state"] for d in store.all_drafts()} == {"quarantined"}
     capsys.readouterr()
@@ -115,12 +115,12 @@ def test_MBR_04_401_stops_and_doctor_shows(env, server, capsys):
 def test_MBR_04_two_at_once_one_works(env, server):
     """MBR-04: a second collector run or a second sender started while one works does nothing."""
     with collector.RunLock(collector.config.lock_path()):
-        assert collector.run(trigger="t", settings=settings()) == {"skipped": "another collector run holds the lock"}
+        assert collector.run(baseline=0.0) == {"skipped": "another collector run holds the lock"}
     auto_mode()
     write_claude(env, sid="s1")
     with store.lock() as held:
         assert held
-        collector.run(trigger="t", settings=settings(), force_batch=True)
+        collector.run(baseline=0.0, force_batch=True)
         assert send.send_due() == {"skipped": "locked"}
     assert server.contribution_posts() == []
     send.send_due()

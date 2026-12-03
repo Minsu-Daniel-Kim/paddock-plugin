@@ -9,9 +9,10 @@ from paddock_member import cli
 
 SKILLS = pathlib.Path(__file__).resolve().parents[2] / "plugins" / "paddock" / "skills"     # M4-16 repo-root layout
 REFERENCES = {"contribute": {"contribute"}, "review": {"outbox", "preview"}, "me": {"me", "retract", "doctor"},
-              "settings": {"settings"}}
+              "settings": {"settings"}, "inbox": {"inbox", "contact"}, "groups": {"groups", "outbox"}}
 # `paddock <command>` in inline code, or at the start of a line in a code block (M4-16: plain `paddock`, no placeholder)
-COMMAND = re.compile(r"(?:`|^)paddock[ \t]+([a-z]+)(?:[ \t]+([a-z]+))?", re.M)
+# (subcommands may hold a hyphen: `paddock groups share-existing`)
+COMMAND = re.compile(r"(?:`|^)paddock[ \t]+([a-z]+)(?:[ \t]+([a-z][a-z-]*))?", re.M)
 
 
 def _choices(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:

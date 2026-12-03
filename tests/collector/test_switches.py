@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from fixtures.sessions import good_batch, settings, write_claude
+from fixtures.sessions import good_batch, write_claude
 from paddock_member import cli
 from paddock_member import config as member_config
 from paddock_member.collector import commands, config, hook, switches
@@ -74,7 +74,7 @@ def test_MBR_03_four_combinations(env, server, monkeypatch, capsys, auto, ask, e
     assert member_config.load() == {"schema": 1, "auto_collect": auto, "ask_before_send": ask}
 
     write_claude(env, sid="s1")
-    first = collector.run(trigger="t", settings=settings(), force_batch=True)
+    first = collector.run(baseline=0.0, force_batch=True)
     drafts = store.all_drafts()
     if not auto:                                   # collector does not run (rows 1, 2)
         assert first == {"skipped": "auto_collect is off"} and env.fake.calls == 0 and drafts == []
@@ -82,7 +82,7 @@ def test_MBR_03_four_combinations(env, server, monkeypatch, capsys, auto, ask, e
         assert [d["state"] for d in drafts] == ["pending"]
     assert server.contribution_posts() == []
 
-    pending = store.count(("pending",))
+    pending = sum(1 for d in store.all_drafts() if d.get("state") == "pending")
     msg = switches.session_start_message(pending, now=time.time() + 7 * 3600)
     if auto:
         assert "waiting for the member's OK" in msg and "paddock outbox approve <id>@<hash8>" in msg
@@ -92,10 +92,10 @@ def test_MBR_03_four_combinations(env, server, monkeypatch, capsys, auto, ask, e
         assert msg is None
 
     if auto:                                       # the member reviews the first results once
-        assert approve(capsys, store.ref(drafts[0])) == 0
+        assert approve(capsys, store.ref(drafts[0], [])) == 0
         assert len(server.contribution_posts()) == 1 and switches.load()["first_review_done"] is True
         write_claude(env, sid="s2", turns=[("Add a dark mode toggle", "Added a CSS variable toggle.")])
-        collector.run(trigger="t", settings=settings(), now=time.time() + 31 * 60)
+        collector.run(baseline=0.0, now=time.time() + 31 * 60)
         newest = store.all_drafts()[-1]
         if ask:                                    # row 3: held until approved
             assert newest["state"] == "pending" and len(server.contribution_posts()) == 1
@@ -112,11 +112,16 @@ def test_MBR_03_four_combinations(env, server, monkeypatch, capsys, auto, ask, e
 
 # ----------------------------------------------------------------------------- entry points (P-1b, ported)
 
-def test_command_and_natural_language_entry(env, capsys):
-    assert cli.main(["settings", "set", "auto_collect", "off", "--by", "natural_language"]) == 0
+def test_command_entry(env, capsys):
+    """The settings command is one entry point, whether the member types it or their agent runs it for them."""
+    assert cli.main(["settings", "set", "auto_collect", "off"]) == 0
     s = switches.load()
-    assert s["auto_collect"] is False and s["updated_by"] == "natural_language"
+    assert s["auto_collect"] is False and s["updated_by"] == "command"
     assert cli.main(["settings", "set", "auto_collect", "maybe"]) == 2
+    # Skills of v0.1.2 and earlier add `--by natural_language`: still accepted, recorded as the command.
+    assert cli.main(["settings", "set", "auto_collect", "on", "--by", "natural_language"]) == 0
+    s = switches.load()
+    assert s["auto_collect"] is True and s["updated_by"] == "command"
 
 
 def test_claude_userconfig_applies_only_when_changed(env, monkeypatch):
@@ -175,7 +180,7 @@ def _hook(env, stdin=b"", agent="claude_code", event="Stop", consent=True, extra
             import paddock_member
             from fixtures.sessions import FakeAuth
             a = FakeAuth()
-            a.notice = 1 if {consent!r} else None
+            a.notice = {member_config.NOTICE_VERSION!r} if {consent!r} else None
             sys.modules["paddock_member.auth"] = paddock_member.auth = a
             def record(argv, **kw):
                 json.dump({{"argv": argv, "new_session": kw.get("start_new_session")}},
@@ -264,7 +269,8 @@ def test_hook_spawns_one_detached_run(env):
     cp, dt = _hook(env, agent="claude_code", event="SessionEnd")
     assert cp.returncode == 0 and dt < 1.0
     s = _spawned(env)
-    assert s["argv"][1:] == ["-I", "-m", "paddock_member", "run", "--trigger", "hook:claude_code:SessionEnd"]
+    assert s["argv"][1:] == ["-I", "-m", "paddock_member", "run"]
+    assert cli.build_parser().parse_args(["run", "--trigger", "hook:claude_code:Stop"]).func   # a v0.1.x spawn line
     assert s["new_session"] is True
     os.unlink(os.path.join(env.tmp, "spawned.json"))
     _hook(env)                                                    # within 60 s: no second spawn

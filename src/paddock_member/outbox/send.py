@@ -1,9 +1,9 @@
-"""Approving and sending drafts (member-agent §7, §13.2, §13.4, §13.6).
+"""Approving and sending drafts.
 
 Approval binds a draft to the person who approved it: `{content_hash, api_origin, member_id, token_fp}`, with
 `member_id` from `GET /v1/me` at that moment and `token_fp` the sha256 prefix of the Keychain token.
 
-Right before each request, in this order (security-data §8 order, then the binding):
+Right before each request, in this order (content and folder checks, then the binding):
   1. the approval's content hash equals the current content, else the approval is void (back to pending);
   2. folder policy on every source folder (realpath prefix), else dropped (`project_off`);
   3. secret scanner on every free-text field, else blocked;
@@ -11,7 +11,13 @@ Right before each request, in this order (security-data §8 order, then the bind
      request has an unknown result is quarantined as `maybe_sent` instead of being resent with another token);
   5. `GET /v1/me`: member id equals the approval's (else quarantined) and the draft's sharing category is on
      (else dropped `sharing_category_off`).
-Then `POST /v1/contributions` with the draft's deterministic `idempotency_key`. A `401` stops sending and quarantines
+Then `POST /v1/contributions` with the draft's deterministic `idempotency_key` and `audience_group_ids`. Every
+approval by the member names its groups (the default ones, the member's `auto` groups, are resolved when approving);
+an approval by the member without groups (made by an earlier version) is quarantined as `audience_unbound` for a new
+approval, and only an automatic approval (asking turned off) leaves the groups to the server's default. The audience is
+part of the approval (`store.audience_hash`: the hash covers the content and the sorted group IDs, so in step 1 a
+changed audience voids the approval too). When the server answers `contribution.invalid_audience` (the member left one
+of those groups in the meantime) the draft is not sent and is quarantined (`audience_invalid`) for a new approval. A `401` stops sending and quarantines
 every draft approved with that token. `403` drops the draft with the server's reason code. A failure before the
 request reached the server keeps the draft approved with backoff; an unknown result keeps it `sending`, and only the
 same token may resend it, with the same key.
@@ -27,8 +33,10 @@ import time
 from .. import config
 from ..api import Api, ApiError
 from ..local import policy, secrets
+from . import audience as audience_mod
 from . import store
 
+INVALID_AUDIENCE = "contribution.invalid_audience"
 BACKOFF_BASE_SECONDS = 60
 BACKOFF_MAX_SECONDS = 6 * 3600
 DAILY_ATTEMPTS_PER_DRAFT = 12
@@ -57,7 +65,7 @@ def _backoff(d: dict, now: float, error: str) -> None:
 
 
 def _quarantine_token(token_fp: str, now: float) -> int:
-    """Server said 401: every draft approved with this token waits for a new approval (§13.6)."""
+    """Server said 401: every draft approved with this token waits for a new approval."""
     n = 0
     for d in store.all_drafts():
         if d.get("state") in store.ACTIVE and (d.get("approval") or {}).get("token_fp") == token_fp:
@@ -71,7 +79,7 @@ def category_on(me: dict, category: str | None) -> bool:
     scope = me.get("sharing_scope") if isinstance(me, dict) else None
     cats = scope.get("categories") if isinstance(scope, dict) else None
     if not isinstance(cats, dict) or category not in cats:
-        return True                     # server default: every category on (security-data §10)
+        return True                     # server default: every category on
     return cats.get(category) is not False
 
 
@@ -107,7 +115,9 @@ def send_due(api: Api | None = None, only: set[str] | None = None, now: float | 
                 continue
             payload = d["contribute_context"]
             approval = d.get("approval") or {}
-            if approval.get("content_hash") != store.content_hash(payload):
+            audience = approval.get("audience_group_ids")
+            if not (audience is None or isinstance(audience, list) and all(isinstance(g, str) for g in audience)) \
+                    or approval.get("content_hash") != store.audience_hash(payload, audience):
                 d.update(state="pending", approval=None, reason="changed_after_approval")
                 store.save(d)
                 stats["voided"] += 1
@@ -122,6 +132,10 @@ def send_due(api: Api | None = None, only: set[str] | None = None, now: float | 
                 d.update(state="blocked", reason="secret:" + ",".join(hits))
                 store.save(d)
                 stats["blocked"] += 1
+                continue
+            if audience is None and approval.get("by") != "auto":     # approved by an earlier version, no groups
+                _quarantine(d, "maybe_sent" if d["state"] == "sending" else "audience_unbound")
+                stats["quarantined"] += 1
                 continue
             if approval.get("api_origin") != api.origin or approval.get("token_fp") != token_fp:
                 _quarantine(d, "maybe_sent" if d["state"] == "sending" else "identity_changed")
@@ -154,8 +168,14 @@ def send_due(api: Api | None = None, only: set[str] | None = None, now: float | 
             s["day_attempts"] += 1
             store.save(d)
             try:
-                res = api.contribute(payload, d.get("source_agent") or "manual", expect_token_fp=approval["token_fp"])
+                body = payload if audience is None else {**payload, "audience_group_ids": sorted(audience)}
+                res = api.contribute(body, d.get("source_agent") or "manual", expect_token_fp=approval["token_fp"])
             except ApiError as e:
+                if e.kind == "invalid" and INVALID_AUDIENCE in (e.reason, e.message_code):
+                    d["state"] = "sending" if was_unknown else "approved"   # refused: this request was not processed
+                    _quarantine(d, "audience_invalid")
+                    stats["quarantined"] += 1
+                    continue
                 if e.kind == "unauthenticated":
                     d["state"] = "sending" if was_unknown else "approved"   # 401: this request was not processed
                     store.save(d)
@@ -197,15 +217,38 @@ def config_day(now: float) -> str:
 
 # --------------------------------------------------------------------------- approval
 
-def approve(refs: list[str], api: Api | None = None, now: float | None = None) -> tuple[list[tuple[str, str]], dict]:
+class _Audiences:
+    """The member's groups, asked from the server once per approval run and only when a reference needs them."""
+
+    def __init__(self, api: Api | None):
+        self.api = api
+        self.done = False
+        self.groups: audience_mod.Groups | None = None
+        self.why: str | None = None
+
+    def get(self) -> tuple[audience_mod.Groups | None, str | None]:
+        if not self.done:
+            self.api = self.api or Api()
+            self.groups, self.why = audience_mod.fetch(self.api)
+            self.done = True
+        return self.groups, self.why
+
+
+def approve(refs: list[str], api: Api | None = None, now: float | None = None,
+            groups: list[str] | None = None) -> tuple[list[tuple[str, str]], dict]:
     """Approve exactly the named drafts (`<draft_id>@<hash8>`) and send them. Returns ([(ref, outcome)], send stats).
-    outcome: approved | bad_ref | not_found | hash_mismatch | not_approvable | blocked | project_off |
-    login_required | server_unreachable."""
+
+    `groups`: the slugs of `--groups` (the audience the member chose; `[]` is no group). Without it a reference must
+    be the one for the member's `auto` groups, resolved now (as `paddock outbox list` showed them); a reference for
+    the content alone approves nothing. outcome: approved | bad_ref | not_found | hash_mismatch | not_approvable |
+    blocked | project_off | login_required | server_unreachable | bad_response | unknown_group | no_group_ids."""
     now = time.time() if now is None else now
     results: list[tuple[str, str]] = []
     ok: list[dict] = []
+    chosen: dict[str, tuple[list[str] | None, list[str] | None]] = {}     # draft_id -> (audience ids, slugs)
     if not config.consent_ok():
         return [(r, "no_consent") for r in refs], {}
+    audiences = _Audiences(api)
     with store.lock(wait_seconds=30) as held:
         if not held:
             return [(r, "busy") for r in refs], {}
@@ -222,8 +265,9 @@ def approve(refs: list[str], api: Api | None = None, now: float | None = None) -
                     (d.get("state") == "dropped" and d.get("reason") != "member"):
                 results.append((r, "not_approvable"))
                 continue
-            if store.hash8(d) != parsed[1]:
-                results.append((r, "hash_mismatch"))
+            picked, why = _audience_for(d, parsed[1], groups, audiences)
+            if why is not None:
+                results.append((r, why))
                 continue
             if secrets.scan_payload(d["contribute_context"]):
                 results.append((r, "blocked"))
@@ -231,9 +275,10 @@ def approve(refs: list[str], api: Api | None = None, now: float | None = None) -
             if not policy.allowed(d.get("source_cwds")):
                 results.append((r, "project_off"))
                 continue
+            chosen[d["draft_id"]] = picked
             ok.append(d)
         if ok:
-            api = api or Api()
+            api = audiences.api or api or Api()
             token_fp = api.current_token_fp()
             member_id, failure = None, None
             if token_fp is None:
@@ -247,16 +292,40 @@ def approve(refs: list[str], api: Api | None = None, now: float | None = None) -
                 if failure:
                     results.append((store.ref(d), failure))
                     continue
-                d["approval"] = {"content_hash": store.content_hash(d["contribute_context"]),
+                ids, slugs = chosen[d["draft_id"]]
+                d["approval"] = {"content_hash": store.audience_hash(d["contribute_context"], ids),
                                  "api_origin": api.origin, "member_id": member_id, "token_fp": token_fp,
-                                 "approved_at": now, "by": "member"}
+                                 "approved_at": now, "by": "member", "audience_group_ids": ids,
+                                 "audience_slugs": slugs}
                 d.update(state="approved", reason=None)
                 d["send"]["next_at"] = 0
                 store.save(d)
-                results.append((store.ref(d), "approved"))
+                results.append((store.ref(d, ids), "approved"))
     approved = {d["draft_id"] for d in ok if d.get("state") == "approved"}
     stats = send_due(api, only=approved, now=now) if approved else {}
     return results, stats
+
+
+def _audience_for(d: dict, given: str, groups: list[str] | None, audiences: _Audiences
+                  ) -> tuple[tuple[list[str] | None, list[str] | None], str | None]:
+    """((audience ids, slugs), None) when `given` is this draft's hash8 for an audience the member may approve, else
+    ((None, None), why)."""
+    none = (None, None)
+    if groups is not None:
+        mine, why = audiences.get()
+        if mine is None:
+            return none, why
+        resolved, why = mine.resolve(groups)
+        if resolved is None:
+            return none, why
+        return (resolved, None) if store.hash8(d, resolved[0]) == given else (none, "hash_mismatch")
+    mine, why = audiences.get()
+    if mine is None:
+        return none, why
+    default = mine.default()
+    if default is None:
+        return none, "no_group_ids"
+    return (default, None) if store.hash8(d, default[0]) == given else (none, "hash_mismatch")
 
 
 def auto_approval(api: Api, payload: dict, now: float) -> dict | None:

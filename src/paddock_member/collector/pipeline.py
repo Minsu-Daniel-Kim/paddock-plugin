@@ -1,5 +1,8 @@
-"""One collector run: consent -> lock -> markers -> discover -> settle -> folder policy -> parse -> chunk ->
-extract -> batch -> outbox -> send approved drafts (ported from P-1b `collector.py`; member-agent §7, §13.3).
+"""One collector run: consent -> lock -> markers -> inbox count -> discover -> settle -> folder policy -> parse ->
+chunk -> extract -> batch -> outbox -> send approved drafts.
+The inbox count is `GET /v1/inbox/summary` (no side effect on the server) saved to
+~/.nitro/paddock/inbox_summary.json with the previews, at most every 5 minutes, as one more source for the local copy
+the hooks fall back to (they ask the same route themselves). The run never fetches the items themselves.
 
 Nothing at all happens before the member accepted this build's notice, or when auto_collect is off. Only one run
 works at a time (fcntl lock on collector.lock; a second run exits at once). The lock is released by the kernel if the
@@ -13,7 +16,6 @@ import hashlib
 import json
 import os
 import re
-import statistics
 import time
 from collections import Counter, defaultdict
 
@@ -26,7 +28,9 @@ from .adapters.base import Parsed
 from .ledger import Ledger
 
 TERMINAL = ("processed", "baseline", "policy_off", "policy_unknown", "multi_project", "job_covered", "empty", "self")
-ARM = "native"
+# Fixed salt of the collector's draft idempotency keys and batch ids. Kept exactly as earlier builds used it, so a
+# draft made again from the same notes gets the same key.
+KEY_SALT = "native"
 
 
 class Locked(Exception):
@@ -89,11 +93,10 @@ def ingest_markers(led: Ledger, consume: bool = True) -> int:
             continue
         cwds = [c for c in (m.get("cwds") or [m.get("cwd")]) if isinstance(c, str) and c]
         with led.tx() as db:
-            db.execute("INSERT OR IGNORE INTO markers (fname, agent, event, ts, sid, kind, cwd, cwds, launcher_hint, "
-                       "config_dir, transcript_path) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            db.execute("INSERT OR IGNORE INTO markers (fname, agent, event, ts, sid, kind, cwd, cwds, config_dir, "
+                       "transcript_path) VALUES (?,?,?,?,?,?,?,?,?,?)",
                        (name, m.get("agent"), m.get("event"), m.get("ts"), m.get("session_id"), m.get("kind"),
-                        cwds[0] if cwds else None, json.dumps(cwds), m.get("launcher_hint"), m.get("config_dir"),
-                        m.get("transcript_path")))
+                        cwds[0] if cwds else None, json.dumps(cwds), m.get("config_dir"), m.get("transcript_path")))
         if consume:
             _unlink(path)
         n += 1
@@ -108,7 +111,7 @@ def _unlink(p: str) -> None:
 
 
 def marker_index(led: Ledger) -> dict:
-    """(agent, key) -> {end, compact, cwd, cwds, hint}; key is the session id and the transcript realpath."""
+    """(agent, key) -> {end, compact, cwd, cwds}; key is the session id and the transcript realpath."""
     idx: dict = defaultdict(dict)
     for r in led.q("SELECT * FROM markers ORDER BY ts"):
         keys = [r["sid"]] if r["sid"] else []
@@ -124,8 +127,6 @@ def marker_index(led: Ledger) -> dict:
                 e["cwd"] = r["cwd"]
             for c in json.loads(r["cwds"] or "[]"):
                 e.setdefault("cwds", set()).add(c)
-            if r["launcher_hint"]:
-                e["hint"] = r["launcher_hint"]
     return idx
 
 
@@ -136,8 +137,7 @@ def beacons(led: Ledger, agent: str) -> list[str]:
 
 # --------------------------------------------------------------------------- contract check
 
-def contract_check(led: Ledger, agent: str, files, now: float, settings=None, baseline: float = 0.0,
-                   force: bool = False) -> bool:
+def contract_check(led: Ledger, agent: str, files, now: float, baseline: float = 0.0, force: bool = False) -> bool:
     """Once a day: the adapter must still read turns with timestamps from this machine's recent files.
     If it cannot, only this adapter stops and doctor shows why. Only files the collector may read anyway
     are used: changed after the baseline, and in a project whose sharing is on (policy checked first)."""
@@ -146,7 +146,6 @@ def contract_check(led: Ledger, agent: str, files, now: float, settings=None, ba
     if row and row["day"] == day and not force:
         return bool(row["ok"])
     ad = ADAPTERS[agent]
-    settings = settings or config.Settings.load()
     cands = sorted((f for f in files if _size(f.path) > 0 and _mtime(f.path) >= baseline),
                    key=lambda f: _mtime(f.path), reverse=True)
     recent = []
@@ -190,7 +189,7 @@ def _has_sentinel(path: str) -> bool:
             head = f.read(256 * 1024)
     except OSError:
         return False
-    return any(s.encode() in head for s in (config.EXTRACTOR_SENTINEL, *config.OLD_SENTINELS))
+    return any(m.encode() in head for m in (config.EXTRACTOR_SENTINEL, *config.OLD_SENTINELS))
 
 
 def _size(p: str) -> int:
@@ -218,78 +217,67 @@ def end_cursor(agent: str, path: str) -> int:
     return _size(path)
 
 
-def launcher_of(agent: str, host: str, entrypoint: str | None, source: str | None, hint: str | None) -> str:
-    """agent x launcher label: <entrypoint or app>@<host>. host comes from the store path or a hook hint."""
-    h = hint or host
-    ep = entrypoint or ("subagent" if source == "subagent" else None) or {"gemini_cli": "cli"}.get(agent) or host
-    return f"{ep}@{h}"
-
-
 # --------------------------------------------------------------------------- main run
 
-def run(trigger: str = "manual", ledger_path: str | None = None, now: float | None = None,
-        dry: bool = False, settings: config.Settings | None = None, force_batch: bool = False, api=None) -> dict:
-    """One collector run. dry=True: in-memory ledger, no markers consumed, no model calls, nothing written."""
-    settings = settings or config.Settings.load()
+def run(now: float | None = None, dry: bool = False, force_batch: bool = False, api=None,
+        baseline: float | None = None) -> dict:
+    """One collector run. dry=True: in-memory ledger, no markers consumed, no model calls, nothing written.
+    `baseline` is used only when the ledger has none yet (default: now, so sessions untouched before the first run
+    are history and never read)."""
     if not member_config.consent_ok():
-        return {"skipped": "no_consent"}            # no scan, no extraction, no batch (member-agent §13.3)
+        return {"skipped": "no_consent"}            # no scan, no extraction, no batch
     if not member_config.load()["auto_collect"]:
         return {"skipped": "auto_collect is off"}
     if dry:
-        return _run(Ledger(":memory:"), trigger, now, True, settings, force_batch, api)
+        return _run(Ledger(":memory:"), now, True, force_batch, api, baseline)
     try:
         with RunLock(config.lock_path()):
-            led = Ledger(ledger_path)
+            led = Ledger()
             try:
-                return _run(led, trigger, now, False, settings, force_batch, api)
+                return _run(led, now, False, force_batch, api, baseline)
             finally:
                 led.close()
     except Locked:
         return {"skipped": "another collector run holds the lock"}
 
 
-def _run(led: Ledger, trigger: str, now: float | None, dry: bool, settings: config.Settings,
-         force_batch: bool, api=None) -> dict:
+def _run(led: Ledger, now: float | None, dry: bool, force_batch: bool, api=None,
+         first_baseline: float | None = None) -> dict:
     t0 = time.time()
     now = now if now is not None else t0
-    run_id = hashlib.sha256(f"{t0}{os.getpid()}".encode()).hexdigest()[:12]
-    stats: dict = {"run_id": run_id, "trigger": trigger, "dry": dry, "sessions": Counter(), "chunks": 0,
-                   "jobs": 0, "notes": 0, "extract_failures": Counter(), "drafts": 0, "markers": 0}
+    stats: dict = {"dry": dry, "sessions": Counter(), "chunks": 0, "jobs": 0, "notes": 0,
+                   "extract_failures": Counter(), "drafts": 0, "markers": 0}
     if not dry:
-        led.db.execute("INSERT INTO runs (run_id, started, trigger) VALUES (?,?,?)", (run_id, t0, trigger))
         stats["markers"] = ingest_markers(led)
+        stats["inbox"] = _refresh_inbox(api, now)
     baseline = led.get_meta("baseline")
     if baseline is None:
-        baseline = settings.baseline if settings.baseline is not None else now
+        baseline = first_baseline if first_baseline is not None else now
         led.set_meta("baseline", baseline)
     midx = marker_index(led)
 
     jobs: dict[str, list] = defaultdict(list)
-    digests: list[int] = []
     for agent, ad in ADAPTERS.items():
-        files = ad.discover(settings, beacons(led, agent))
-        if not contract_check(led, agent, files, now, settings, baseline):
+        files = ad.discover(beacons(led, agent))
+        if not contract_check(led, agent, files, now, baseline):
             stats["sessions"][f"{agent}:adapter_stopped"] += len(files)
             continue
         for sf in files:
             try:
-                _one_session(led, ad, sf, now, baseline, midx, settings, stats, jobs, digests)
+                _one_session(led, ad, sf, now, baseline, midx, stats, jobs)
             except Exception as e:  # noqa: BLE001  one bad file never stops the run
                 stats["sessions"][f"{agent}:error"] += 1
                 config.log(f"session error agent={agent} kind={type(e).__name__}")
                 led.db.execute("UPDATE sessions SET status='error', reason=? WHERE agent=? AND sid=?",
                                (type(e).__name__, agent, sf.session_id))
     for jk, items in jobs.items():
-        _materialize_job(led, jk, items, now, settings, stats, digests)
-    stats["digest_chars"] = _dist(digests)
+        _materialize_job(led, jk, items, now, stats)
 
     if not dry:
-        _extract_pending(led, settings, now, t0, stats)
-        _batches(led, settings, now, stats, force_batch)
+        _extract_pending(led, now, t0, stats)
+        _batches(led, now, stats, force_batch)
         stats["outbox"] = handoff(led, now, api)
         stats["send"] = _send(api, now)
-        led.db.execute("UPDATE runs SET ended=?, stats=? WHERE run_id=?",
-                       (time.time(), json.dumps(_jsonable(stats)), run_id))
     return _jsonable(stats)
 
 
@@ -297,19 +285,9 @@ def _jsonable(stats: dict) -> dict:
     return {k: (dict(v) if isinstance(v, Counter) else v) for k, v in stats.items()}
 
 
-def _dist(xs: list[int]) -> dict:
-    if not xs:
-        return {"n": 0}
-    s = sorted(xs)
-    return {"n": len(s), "median": int(statistics.median(s)), "p90": s[int(0.9 * (len(s) - 1))], "max": s[-1],
-            "min": s[0]}
-
-
 _SENTINEL_LINE = re.compile(r"(?:^|\n)\s*(?:<[A-Z_]+>\s*)?" + re.escape(config.EXTRACTOR_SENTINEL) + r"(?![\w-])")
-
-
-_OLD_SENTINEL_LINES = [re.compile(r"(?:^|\n)\s*(?:<[A-Z_]+>\s*)?" + re.escape(s) + r"(?![\w-])")
-                       for s in config.OLD_SENTINELS]
+_OLD_SENTINEL_LINES = [re.compile(r"(?:^|\n)\s*(?:<[A-Z_]+>\s*)?" + re.escape(m) + r"(?![\w-])")
+                       for m in config.OLD_SENTINELS]
 
 
 def _is_ours(prompt: str | None) -> bool:
@@ -319,7 +297,7 @@ def _is_ours(prompt: str | None) -> bool:
     return bool(prompt) and any(rx.search(prompt) for rx in (_SENTINEL_LINE, *_OLD_SENTINEL_LINES))
 
 
-def _one_session(led, ad, sf, now, baseline, midx, settings, stats, jobs, digests) -> None:
+def _one_session(led, ad, sf, now, baseline, midx, stats, jobs) -> None:
     agent = sf.agent
     try:
         st = os.stat(sf.path)
@@ -332,9 +310,9 @@ def _one_session(led, ad, sf, now, baseline, midx, settings, stats, jobs, digest
         status, cursor = "new", 0
         if st.st_mtime < baseline:
             status, cursor = "baseline", end_cursor(agent, sf.path)
-        led.db.execute("INSERT INTO sessions (agent, sid, path, root, host, first_seen, mtime, size, cursor, status)"
-                       " VALUES (?,?,?,?,?,?,?,?,?,?)", (agent, sf.session_id, sf.path, sf.root, sf.host, now,
-                                                         st.st_mtime, st.st_size, cursor, status))
+        led.db.execute("INSERT INTO sessions (agent, sid, path, root, first_seen, mtime, size, cursor, status)"
+                       " VALUES (?,?,?,?,?,?,?,?,?)", (agent, sf.session_id, sf.path, sf.root, now, st.st_mtime,
+                                                       st.st_size, cursor, status))
         row = led.one("SELECT * FROM sessions WHERE agent=? AND sid=?", (agent, sf.session_id))
         if status == "baseline":
             stats["sessions"][f"{agent}:baseline"] += 1
@@ -348,15 +326,14 @@ def _one_session(led, ad, sf, now, baseline, midx, settings, stats, jobs, digest
     if sf.path.endswith(".zst") and row["status"] == "baseline":
         return
 
-    # Folder policy BEFORE any turn is read (ADR-016 [016.2], member-agent §13.3). peek() reads metadata fields
+    # Folder policy BEFORE any turn is read. peek() reads metadata fields
     # only. The working folder comes from the session file, else from a hook marker; unknown = off (fail closed).
     meta = ad.peek(sf.path)
     cwd = meta.get("cwd") or mk.get("cwd")
     known = sorted({c for c in [meta.get("cwd"), *(mk.get("cwds") or ()), mk.get("cwd")] if c})
     decision = policy.decide_all(known)
-    launcher = launcher_of(agent, sf.host, meta.get("entrypoint"), meta.get("source"), mk.get("hint"))
     if decision != "on":
-        _skip(led, agent, sf, "policy_off" if decision == "off" else "policy_unknown", cwd, launcher, stats)
+        _skip(led, agent, sf, "policy_off" if decision == "off" else "policy_unknown", cwd, stats)
         return
 
     quiet = now - st.st_mtime >= config.QUIET_SECONDS
@@ -366,10 +343,10 @@ def _one_session(led, ad, sf, now, baseline, midx, settings, stats, jobs, digest
     folders = set(known) | parsed.cwds
     decision = policy.decide_all(folders)
     if decision != "on":                # the session moved into an off folder after its first record
-        _skip(led, agent, sf, "policy_off" if decision == "off" else "policy_unknown", cwd, launcher, stats)
+        _skip(led, agent, sf, "policy_off" if decision == "off" else "policy_unknown", cwd, stats)
         return
     if len({policy.project_key(c) for c in folders}) > 1:
-        _skip(led, agent, sf, "multi_project", cwd, launcher, stats)    # one draft = one project (§13.3)
+        _skip(led, agent, sf, "multi_project", cwd, stats)    # one draft = one project
         return
     if parsed.cursor_end <= (row["cursor"] or 0):
         stats["sessions"][f"{agent}:{row['status'] if row['status'] in TERMINAL else 'open'}"] += 1
@@ -384,58 +361,57 @@ def _one_session(led, ad, sf, now, baseline, midx, settings, stats, jobs, digest
                   or now - chunk_start >= config.CHECKPOINT_SECONDS
                   or mk.get("compact", 0) > (row["last_processed"] or 0))
     if not (quiet or ended or checkpoint):
-        led.db.execute("UPDATE sessions SET status='open', chunk_start=?, cwd=?, launcher=? WHERE agent=? AND sid=?",
-                       (chunk_start, parsed.cwd, launcher, agent, sf.session_id))
+        led.db.execute("UPDATE sessions SET status='open', chunk_start=?, cwd=? WHERE agent=? AND sid=?",
+                       (chunk_start, parsed.cwd, agent, sf.session_id))
         stats["sessions"][f"{agent}:open"] += 1
         return
     settled_at = st.st_mtime if quiet else (mk.get("end") or now)
     if not any(t.prompt or t.reply for t in parsed.turns):
-        led.db.execute("UPDATE sessions SET status='empty', cursor=?, chunk_start=NULL, launcher=? WHERE agent=? AND sid=?",
-                       (parsed.cursor_end, launcher, agent, sf.session_id))
+        led.db.execute("UPDATE sessions SET status='empty', cursor=?, chunk_start=NULL WHERE agent=? AND sid=?",
+                       (parsed.cursor_end, agent, sf.session_id))
         stats["sessions"][f"{agent}:empty"] += 1
         return
     kind = digest.session_kind(agent, meta.get("entrypoint") or parsed.entrypoint, meta.get("source") or parsed.source)
     if kind == "automated":
         fp = parsed.first_prompt if (row["cursor"] or 0) == 0 else ad.first_prompt(sf.path)
         jk = digest.job_key(agent, policy.repo_key(parsed.cwd), fp)
-        jobs[jk].append({"sf": sf, "parsed": parsed, "launcher": launcher, "settled_at": settled_at,
-                         "cursor_from": row["cursor"] or 0, "cwds": sorted(folders)})
-        led.db.execute("UPDATE sessions SET kind='automated', job_key=?, cwd=?, launcher=? WHERE agent=? AND sid=?",
-                       (jk, parsed.cwd, launcher, agent, sf.session_id))
+        jobs[jk].append({"sf": sf, "parsed": parsed, "settled_at": settled_at, "cursor_from": row["cursor"] or 0,
+                         "cwds": sorted(folders)})
+        led.db.execute("UPDATE sessions SET kind='automated', job_key=?, cwd=? WHERE agent=? AND sid=?",
+                       (jk, parsed.cwd, agent, sf.session_id))
         return
-    text, red = digest.build(agent, launcher, kind, parsed)
-    digests.append(len(text))
+    text, red = digest.build(agent, kind, parsed)
     chunk_id = hashlib.sha256(f"{agent}|{sf.session_id}|{row['cursor'] or 0}|{parsed.cursor_end}".encode()).hexdigest()[:24]
     with led.tx() as db:
         _insert_chunk(db, chunk_id, agent, sf.session_id, row["cursor"] or 0, parsed.cursor_end, now,
-                      parsed.last_ts or settled_at, settled_at, kind, launcher, None, parsed.cwd, text, red,
-                      len(parsed.turns), parsed.human_prompts, [sf.session_id], settings, cwds=folders)
+                      parsed.last_ts or settled_at, settled_at, kind, None, parsed.cwd, text, red,
+                      len(parsed.turns), parsed.human_prompts, [sf.session_id], cwds=folders)
         db.execute("UPDATE sessions SET cursor=?, status='processed', reason=NULL, chunks=chunks+1, chunk_start=NULL,"
-                   " last_processed=?, settled_at=?, kind=?, cwd=?, launcher=? WHERE agent=? AND sid=?",
-                   (parsed.cursor_end, now, settled_at, kind, parsed.cwd, launcher, agent, sf.session_id))
+                   " last_processed=?, settled_at=?, kind=?, cwd=? WHERE agent=? AND sid=?",
+                   (parsed.cursor_end, now, settled_at, kind, parsed.cwd, agent, sf.session_id))
     stats["chunks"] += 1
     stats["sessions"][f"{agent}:processed"] += 1
 
 
-def _skip(led, agent, sf, status, cwd, launcher, stats) -> None:
-    led.db.execute("UPDATE sessions SET status=?, cursor=?, cwd=?, launcher=? WHERE agent=? AND sid=?",
-                   (status, end_cursor(agent, sf.path), cwd, launcher, agent, sf.session_id))
+def _skip(led, agent, sf, status, cwd, stats) -> None:
+    led.db.execute("UPDATE sessions SET status=?, cursor=?, cwd=? WHERE agent=? AND sid=?",
+                   (status, end_cursor(agent, sf.path), cwd, agent, sf.session_id))
     stats["sessions"][f"{agent}:{status}"] += 1
 
 
-def _insert_chunk(db, chunk_id, agent, sid, cfrom, cto, now, observed, settled, kind, launcher, job_key, cwd, text,
-                  red, turns, prompts_n, sessions, settings, cwds=None) -> None:
+def _insert_chunk(db, chunk_id, agent, sid, cfrom, cto, now, observed, settled, kind, job_key, cwd, text, red, turns,
+                  prompts_n, sessions, cwds=None) -> None:
     """`cwds`: every working folder the chunk's sessions named; extraction, batch and sending recheck all of them."""
     folders = sorted({c for c in (cwds or [cwd]) if c})
     db.execute("INSERT OR IGNORE INTO chunks (chunk_id, agent, sid, cursor_from, cursor_to, created, observed_at,"
-               " settled_at, kind, launcher, job_key, cwd, cwds, digest, digest_chars, redactions, turns, human_prompts,"
-               " sessions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-               (chunk_id, agent, sid, cfrom, cto, now, observed, settled, kind, launcher, job_key, cwd,
-                json.dumps(folders), text, len(text), json.dumps(red), turns, prompts_n, json.dumps(sessions)))
-    db.execute("INSERT OR IGNORE INTO tasks (chunk_id, arm, status) VALUES (?,?,'pending')", (chunk_id, ARM))
+               " settled_at, kind, job_key, cwd, cwds, digest, redactions, turns, human_prompts, sessions)"
+               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (chunk_id, agent, sid, cfrom, cto, now, observed, settled, kind, job_key, cwd, json.dumps(folders),
+                text, json.dumps(red), turns, prompts_n, json.dumps(sessions)))
+    db.execute("INSERT OR IGNORE INTO tasks (chunk_id, status) VALUES (?,'pending')", (chunk_id,))
 
 
-def _materialize_job(led, jk, items, now, settings, stats, digests) -> None:
+def _materialize_job(led, jk, items, now, stats) -> None:
     """Automated sessions: one extraction per job (same agent + folder + first-prompt shape) per day, on up
     to three representative sessions (first, middle, last seen so far that day)."""
     day = config.local_day(now)
@@ -447,19 +423,18 @@ def _materialize_job(led, jk, items, now, settings, stats, digests) -> None:
             per = config.DIGEST_MAX_CHARS // len(reps)
             parts, red_all = [], []
             for it in reps:
-                txt, red = digest.build(it["sf"].agent, it["launcher"], "automated", it["parsed"], max_chars=per - 80)
+                txt, red = digest.build(it["sf"].agent, "automated", it["parsed"], max_chars=per - 80)
                 parts.append(txt)
                 red_all += red
             text = (f"AUTOMATED JOB: {len(items)} session(s) today in this folder with the same first-prompt shape; "
                     f"showing {len(reps)}.\n\n" + "\n\n=====\n\n".join(parts))[: config.DIGEST_MAX_CHARS]
-            digests.append(len(text))
             first = reps[0]
             chunk_id = hashlib.sha256(f"job|{jk}|{day}".encode()).hexdigest()[:24]
             _insert_chunk(db, chunk_id, first["sf"].agent, first["sf"].session_id, 0, 0, now,
                           max(it["parsed"].last_ts or it["settled_at"] for it in items),
-                          max(it["settled_at"] for it in items), "automated", first["launcher"], jk,
-                          first["parsed"].cwd, text, red_all, sum(len(it["parsed"].turns) for it in reps),
-                          sum(it["parsed"].human_prompts for it in reps), [it["sf"].session_id for it in items], settings,
+                          max(it["settled_at"] for it in items), "automated", jk, first["parsed"].cwd, text,
+                          red_all, sum(len(it["parsed"].turns) for it in reps),
+                          sum(it["parsed"].human_prompts for it in reps), [it["sf"].session_id for it in items],
                           cwds=[c for it in reps for c in it["cwds"]])
             db.execute("INSERT INTO jobs (job_key, day, chunk_id, sessions) VALUES (?,?,?,?)",
                        (jk, day, chunk_id, len(items)))
@@ -476,19 +451,19 @@ def _materialize_job(led, jk, items, now, settings, stats, digests) -> None:
 
 # --------------------------------------------------------------------------- extraction
 
-def _arm_state(led, runner: str, now: float):
+def _runner_state(led, runner: str, now: float):
     day = config.local_day(now)
-    led.db.execute("INSERT OR IGNORE INTO arms (runner, day) VALUES (?,?)", (runner, day))
-    r = led.one("SELECT * FROM arms WHERE runner=?", (runner,))
+    led.db.execute("INSERT OR IGNORE INTO runners (runner, day) VALUES (?,?)", (runner, day))
+    r = led.one("SELECT * FROM runners WHERE runner=?", (runner,))
     if r["day"] != day:
-        led.db.execute("UPDATE arms SET day=?, calls_today=0 WHERE runner=?", (day, runner))
-        r = led.one("SELECT * FROM arms WHERE runner=?", (runner,))
+        led.db.execute("UPDATE runners SET day=?, calls_today=0 WHERE runner=?", (day, runner))
+        r = led.one("SELECT * FROM runners WHERE runner=?", (runner,))
     return r
 
 
-def arm_blocked(led, runner: str, now: float) -> str | None:
+def runner_blocked(led, runner: str, now: float) -> str | None:
     """None if the runner may be called now, else the reason."""
-    r = _arm_state(led, runner, now)
+    r = _runner_state(led, runner, now)
     if r["backoff_until"] and r["backoff_until"] > now:
         return "backoff"
     if r["calls_today"] >= config.DAILY_CALL_CAP:
@@ -496,70 +471,64 @@ def arm_blocked(led, runner: str, now: float) -> str | None:
     return None
 
 
-def record_success(led, runner: str, usage: dict) -> None:
-    led.db.execute("UPDATE arms SET failures=0, backoff_until=0, calls_today=calls_today+1, calls_total=calls_total+1,"
-                   " in_tokens=in_tokens+?, out_tokens=out_tokens+?, spend_usd=spend_usd+? WHERE runner=?",
-                   (usage.get("in_tokens", 0), usage.get("out_tokens", 0), usage.get("cost_usd", 0.0), runner))
+def record_success(led, runner: str) -> None:
+    led.db.execute("UPDATE runners SET failures=0, backoff_until=0, calls_today=calls_today+1 WHERE runner=?",
+                   (runner,))
 
 
 def record_failure(led, runner: str, kind: str, now: float) -> None:
-    r = _arm_state(led, runner, now)
+    r = _runner_state(led, runner, now)
     failures = (r["failures"] or 0) + 1
     wait = min(config.BACKOFF_BASE_SECONDS * (2 ** (failures - 1)), config.BACKOFF_MAX_SECONDS)
     if kind in ("missing", "unsupported"):
         wait = config.BACKOFF_MAX_SECONDS     # will not fix itself within the day
     day = config.local_day(now)
-    led.db.execute("UPDATE arms SET failures=?, backoff_until=?, last_error=?, calls_today=calls_today+1 WHERE runner=?",
+    led.db.execute("UPDATE runners SET failures=?, backoff_until=?, last_error=?, calls_today=calls_today+1 "
+                   "WHERE runner=?",
                    (failures, now + wait, kind, runner))
     if r["warned_day"] != day:
-        led.db.execute("UPDATE arms SET warned_day=? WHERE runner=?", (day, runner))
+        led.db.execute("UPDATE runners SET warned_day=? WHERE runner=?", (day, runner))
         config.log(f"WARNING extraction runner {runner} failed ({kind}); backing off {int(wait)}s; "
                    "further failures today are not repeated here (see doctor)")
 
 
-def _runner_for(agent: str, arm: str = ARM) -> str:
-    return NATIVE_RUNNER[agent]
-
-
-def _model_for(runner: str, settings, purpose: str) -> str | None:
-    m = settings.models
+def _model_for(runner: str, purpose: str) -> str | None:
     if runner == "claude":
-        return m.get("claude_batch" if purpose == "batch" else "claude_note")
-    return m.get(runner)
+        return config.MODELS["claude_batch" if purpose == "batch" else "claude_note"]
+    return config.MODELS.get(runner)
 
 
-def _extract_pending(led, settings, now, t0, stats) -> None:
+def _extract_pending(led, now, t0, stats) -> None:
     """Model calls run in worker threads, at most config.RUNNER_CONCURRENCY per runner; every ledger write
     stays on this thread. Each runner gets one call first and goes parallel only after it succeeds; a runner
     that fails is skipped for the rest of the run (backoff as before)."""
     from concurrent.futures import ThreadPoolExecutor, FIRST_COMPLETED, wait
-    rows = led.q("SELECT t.chunk_id, t.arm, t.attempts, c.agent, c.digest, c.cwd, c.cwds FROM tasks t JOIN chunks c "
+    rows = led.q("SELECT t.chunk_id, t.attempts, c.agent, c.digest, c.cwd, c.cwds FROM tasks t JOIN chunks c "
                  "ON c.chunk_id=t.chunk_id WHERE t.status='pending' ORDER BY c.created")
     queues: dict[str, list] = defaultdict(list)
     for r in rows:
         # The folder may have been switched off after this chunk was queued: check again before extraction.
         if not policy.allowed(json.loads(r["cwds"] or "[]") or [r["cwd"]]):
             with led.tx() as db:
-                db.execute("UPDATE tasks SET status='policy_off' WHERE chunk_id=? AND arm=?", (r["chunk_id"], r["arm"]))
+                db.execute("UPDATE tasks SET status='policy_off' WHERE chunk_id=?", (r["chunk_id"],))
             stats["sessions"]["queued:policy_off"] += 1
             continue
-        queues[_runner_for(r["agent"])].append(r)
+        queues[NATIVE_RUNNER[r["agent"]]].append(r)
     stopped: set[str] = set()
     proven: set[str] = set()          # one call per runner first; parallel only after it has succeeded
     timeouts: Counter = Counter()      # consecutive timeouts per runner in this run
     inflight: dict = {}
 
     def work(runner, r):
-        obj, usage = extract.call(runner, prompts.note_prompt(r["digest"]), prompts.NOTE_SCHEMA, settings,
-                                  _model_for(runner, settings, "note"))
-        return extract.validate(obj, prompts.NOTE_SCHEMA), usage
+        obj = extract.call(runner, prompts.note_prompt(r["digest"]), prompts.NOTE_SCHEMA, _model_for(runner, "note"))
+        return extract.validate(obj, prompts.NOTE_SCHEMA)
 
     def fill(pool):
         for runner, q in queues.items():
             busy = sum(1 for (rn, _) in inflight.values() if rn == runner)
             limit = config.RUNNER_CONCURRENCY.get(runner, 1) if runner in proven else 1
             while q and runner not in stopped and busy < limit:
-                if time.time() - t0 > config.RUN_MAX_SECONDS or arm_blocked(led, runner, now):
+                if time.time() - t0 > config.RUN_MAX_SECONDS or runner_blocked(led, runner, now):
                     stopped.add(runner)
                     break
                 r = q.pop(0)
@@ -573,30 +542,31 @@ def _extract_pending(led, settings, now, t0, stats) -> None:
             for fut in done:
                 runner, r = inflight.pop(fut)
                 try:
-                    note, usage = fut.result()
+                    note = fut.result()
                 except extract.ExtractError as e:
                     stats["extract_failures"][f"{runner}:{e.kind}"] += 1
-                    # One slow request is the task's problem, not the runner's (observed: DeepSeek timed out on
-                    # 2 of ~50 long digests and stopped the whole arm for 10 minutes). Three in a row is.
+                    # One slow request is the task's problem, not the runner's: a long digest can time out once
+                    # without the runner being down. Three in a row is the runner's problem.
                     timeouts[runner] = timeouts[runner] + 1 if e.kind == "timeout" else 0
                     task_level = e.kind == "bad_output" or (e.kind == "timeout" and timeouts[runner] < 3)
                     with led.tx() as db:
                         failed = task_level and (r["attempts"] or 0) + 1 >= 3
-                        db.execute("UPDATE tasks SET attempts=attempts+1, last_error=?, status=? WHERE chunk_id=? AND arm=?",
-                                   (e.kind, "failed" if failed else "pending", r["chunk_id"], r["arm"]))
+                        db.execute("UPDATE tasks SET attempts=attempts+1, last_error=?, status=? WHERE chunk_id=?",
+                                   (e.kind, "failed" if failed else "pending", r["chunk_id"]))
                         if not task_level:
                             record_failure(led, runner, e.kind, now)
                             stopped.add(runner)
                     continue
                 # Notes stay on the device, but they are cleaned the same way before they are stored.
                 clean, _ = redact.redact(json.dumps(note, ensure_ascii=False))
-                note_id = hashlib.sha256(f"{r['chunk_id']}|{r['arm']}".encode()).hexdigest()[:16]
+                note_id = hashlib.sha256(f"{r['chunk_id']}|{KEY_SALT}".encode()).hexdigest()[:16]
                 with led.tx() as db:
-                    db.execute("INSERT OR IGNORE INTO notes (note_id, chunk_id, arm, runner, model, created, json) VALUES "
-                               "(?,?,?,?,?,?,?)", (note_id, r["chunk_id"], r["arm"], runner, usage.get("model"), time.time(), clean))
-                    db.execute("UPDATE tasks SET status='done', note_id=?, done_at=? WHERE chunk_id=? AND arm=?",
-                               (note_id, time.time(), r["chunk_id"], r["arm"]))
-                    record_success(led, runner, usage)
+                    db.execute("INSERT OR IGNORE INTO notes (note_id, chunk_id, runner, model, created, json) VALUES "
+                               "(?,?,?,?,?,?)", (note_id, r["chunk_id"], runner, _model_for(runner, "note"),
+                                                 time.time(), clean))
+                    db.execute("UPDATE tasks SET status='done', note_id=?, done_at=? WHERE chunk_id=?",
+                               (note_id, time.time(), r["chunk_id"]))
+                    record_success(led, runner)
                 proven.add(runner)
                 timeouts[runner] = 0
                 stats["notes"] += 1
@@ -605,25 +575,25 @@ def _extract_pending(led, settings, now, t0, stats) -> None:
 
 # --------------------------------------------------------------------------- batch
 
-def _batches(led, settings, now, stats, force: bool) -> None:
-    last = led.get_meta(f"last_batch_{ARM}", 0)
+def _batches(led, now, stats, force: bool) -> None:
+    last = led.get_meta("last_batch", 0)
     if not force and now - last < config.BATCH_INTERVAL_SECONDS:
         return
     rows = led.q("SELECT n.*, c.agent, c.kind AS ckind, c.observed_at, c.cwd, c.cwds FROM notes n JOIN chunks c ON "
-                 "c.chunk_id=n.chunk_id WHERE n.arm=? AND n.batched_in IS NULL ORDER BY n.created", (ARM,))
+                 "c.chunk_id=n.chunk_id WHERE n.batched_in IS NULL ORDER BY n.created")
     if not rows:
         return            # no new notes: skip, and do not move the 30-minute clock
-    # One batch call per (project, runner): drafts never mix projects (member-agent §13.3), and a session's notes
-    # go only to the provider of the agent that made the session (security-data §12.6 item 2).
+    # One batch call per (project, runner): drafts never mix projects, and a session's notes go only to
+    # the provider of the agent that made the session (as the data notice says).
     groups: dict = defaultdict(list)
     for r in rows:
-        groups[(policy.project_key(r["cwd"]), _runner_for(r["agent"]))].append(r)
+        groups[(policy.project_key(r["cwd"]), NATIVE_RUNNER[r["agent"]])].append(r)
     for (pkey, runner), grp in sorted(groups.items(), key=lambda kv: (kv[0][0] or "", kv[0][1])):
-        run_batch(led, settings, ARM, grp, now, stats, runner=runner, project_key=pkey)
-    led.set_meta(f"last_batch_{ARM}", now)
+        run_batch(led, grp, now, stats, runner=runner, project_key=pkey)
+    led.set_meta("last_batch", now)
 
 
-def run_batch(led, settings, arm, rows, now, stats, runner: str = "claude", project_key: str | None = None) -> None:
+def run_batch(led, rows, now, stats, runner: str = "claude", project_key: str | None = None) -> None:
     notes = []
     for r in rows:
         if not policy.allowed(json.loads(r["cwds"] or "[]") or [r["cwd"]]):   # switched off after the note was made
@@ -644,27 +614,27 @@ def run_batch(led, settings, arm, rows, now, stats, runner: str = "claude", proj
     if not notes:
         return
     note_ids = [n["note_id"] for n in notes]
-    bid = batch.batch_id_for(arm, note_ids)
+    bid = batch.batch_id_for(KEY_SALT, note_ids)
     with_items = [n for n in notes if n["items"]]
-    drafts, dropped, blocked, blocked_types, error = [], 0, 0, Counter(), None
+    drafts, dropped, blocked, blocked_types = [], 0, 0, Counter()
     if with_items:
-        why = arm_blocked(led, runner, now)
+        why = runner_blocked(led, runner, now)
         if why:
             stats["extract_failures"][f"{runner}:{why}"] += 1
             return        # notes stay unbatched; retried on a later run
         already = []
-        for r in led.q("SELECT * FROM outbox WHERE arm=? AND project_key IS ? ORDER BY created DESC LIMIT 200",
-                       (arm, project_key)):
+        for r in led.q("SELECT * FROM outbox WHERE project_key IS ? ORDER BY created DESC LIMIT 200",
+                       (project_key,)):
             env = json.loads(r["json"])
             already.append({"category": r["category"], "status": r["status"],
                             "label": env["contribute_context"]["proposals"][0]["object"]["new"]["label"],
                             "project": (env.get("card") or {}).get("project")})
         model_notes = [{k: v for k, v in n.items() if k != "chunk_id"} for n in with_items]
         try:
-            obj, usage = extract.call(runner, prompts.batch_prompt(model_notes, already), prompts.BATCH_SCHEMA,
-                                      settings, _model_for(runner, settings, "batch"))
+            obj = extract.call(runner, prompts.batch_prompt(model_notes, already), prompts.BATCH_SCHEMA,
+                               _model_for(runner, "batch"))
             out = extract.validate(obj, prompts.BATCH_SCHEMA)
-            record_success(led, runner, usage)
+            record_success(led, runner)
         except extract.ExtractError as e:
             stats["extract_failures"][f"{runner}:batch_{e.kind}"] += 1
             if e.kind != "bad_output":
@@ -675,7 +645,7 @@ def run_batch(led, settings, arm, rows, now, stats, runner: str = "claude", proj
         chunks = {r["chunk_id"]: r for r in led.q(
             f"SELECT * FROM chunks WHERE chunk_id IN ({','.join('?' * len(chunk_ids))})", tuple(chunk_ids))}
         for d in out.get("drafts") or []:
-            payload = batch.build_payload(d, notes, chunks, arm, now)
+            payload = batch.build_payload(d, notes, chunks, KEY_SALT, now)
             if payload is None:
                 dropped += 1
                 continue
@@ -683,12 +653,12 @@ def run_batch(led, settings, arm, rows, now, stats, runner: str = "claude", proj
             if hits:
                 # one rewrite request, with the matched values already masked, then scan again
                 try:
-                    obj2, usage2 = extract.call(runner, prompts.rewrite_prompt(batch.redact_draft_text(d), hits),
-                                                prompts.BATCH_SCHEMA["properties"]["drafts"]["items"], settings,
-                                                _model_for(runner, settings, "batch"))
-                    record_success(led, runner, usage2)
+                    obj2 = extract.call(runner, prompts.rewrite_prompt(batch.redact_draft_text(d), hits),
+                                        prompts.BATCH_SCHEMA["properties"]["drafts"]["items"],
+                                        _model_for(runner, "batch"))
+                    record_success(led, runner)
                     d2 = extract.validate(obj2, prompts.BATCH_SCHEMA["properties"]["drafts"]["items"])
-                    payload = batch.build_payload(d2, notes, chunks, arm, now)
+                    payload = batch.build_payload(d2, notes, chunks, KEY_SALT, now)
                     hits = batch.scan_payload(payload) if payload else ["invalid"]
                     d = d2
                 except extract.ExtractError:
@@ -705,29 +675,25 @@ def run_batch(led, settings, arm, rows, now, stats, runner: str = "claude", proj
             label_norm = batch.norm_label(d["label"])
             status = payload["proposals"][0].get("status")
             pkey = payload["scope"]["project_key"]
-            dup = db.execute("SELECT 1 FROM outbox WHERE arm=? AND category=? AND label_norm=? AND IFNULL(status,'')=?"
-                             " AND project_key IS ?", (arm, d["category"], label_norm, status or "", pkey)).fetchone()
+            dup = db.execute("SELECT 1 FROM outbox WHERE category=? AND label_norm=? AND IFNULL(status,'')=?"
+                             " AND project_key IS ?", (d["category"], label_norm, status or "", pkey)).fetchone()
             if dup:
                 dupes += 1
                 continue
-            env = batch.envelope(payload, d, notes, chunks, arm, bid, now, state)
-            settled = [c["settled_at"] for c in chunks.values() if c["chunk_id"] in {n["chunk_id"] for n in notes
-                       if n["note_id"] in set(d.get("note_ids") or [])}]
-            latency = now - max(settled) if settled else None
-            cur = db.execute("INSERT OR IGNORE INTO outbox (idempotency_key, draft_id, arm, created, category, label_norm,"
-                             " status, json, batch_id, latency_s, state, project_key, handed_off) VALUES "
-                             "(?,?,?,?,?,?,?,?,?,?,?,?,0)",
-                             (payload["idempotency_key"], env["draft_id"], arm, now, d["category"], label_norm, status,
-                              json.dumps(env, ensure_ascii=False, sort_keys=True), bid, latency, state, pkey))
+            env = batch.envelope(payload, d, notes, chunks, bid, now, state)
+            cur = db.execute("INSERT OR IGNORE INTO outbox (idempotency_key, draft_id, created, category, label_norm,"
+                             " status, json, batch_id, state, project_key, handed_off) VALUES (?,?,?,?,?,?,?,?,?,?,0)",
+                             (payload["idempotency_key"], env["draft_id"], now, d["category"], label_norm, status,
+                              json.dumps(env, ensure_ascii=False, sort_keys=True), bid, state, pkey))
             added += cur.rowcount
         db.execute(f"UPDATE notes SET batched_in=? WHERE note_id IN ({','.join('?' * len(note_ids))})",
                    (bid, *note_ids))
-        db.execute("INSERT OR REPLACE INTO batches (batch_id, arm, at, notes, drafts, duplicates, blocked, blocked_types,"
-                   " error) VALUES (?,?,?,?,?,?,?,?,?)", (bid, arm, now, len(notes), added, dupes + dropped, blocked,
-                                                         json.dumps(dict(blocked_types)), error))
+        db.execute("INSERT OR REPLACE INTO batches (batch_id, at, notes, drafts, duplicates, blocked, blocked_types)"
+                   " VALUES (?,?,?,?,?,?,?)", (bid, now, len(notes), added, dupes + dropped, blocked,
+                                               json.dumps(dict(blocked_types))))
     stats["drafts"] += added
     if blocked:
-        config.log(f"WARNING batch {bid} arm={arm}: {blocked} draft(s) blocked by the second secret scan "
+        config.log(f"WARNING batch {bid}: {blocked} draft(s) blocked by the second secret scan "
                    f"(types: {','.join(sorted(blocked_types))})")
 
 
@@ -760,6 +726,14 @@ def handoff(led, now: float, api=None) -> int:
             db.execute("UPDATE outbox SET handed_off=1 WHERE idempotency_key=?", (r["idempotency_key"],))
         n += 1
     return n
+
+
+def _refresh_inbox(api, now: float) -> dict:
+    """Keep the count of new Paddock inbox items for the session-start note (`GET /v1/inbox/summary` only).
+    The hooks ask the same route themselves (`inbox/live.py`). Not logged in or offline: skipped quietly, tried
+    again on a later run."""
+    from ..inbox import fetch
+    return fetch.refresh(api, now)
 
 
 def _send(api, now: float) -> dict:

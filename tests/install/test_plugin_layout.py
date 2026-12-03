@@ -21,7 +21,7 @@ from paddock_member.install import setup_hooks
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugins" / "paddock"
 LAUNCHER = PLUGIN / "bin" / "paddock"
-CLAUDE_EVENTS = {"SessionStart", "Stop", "SessionEnd", "PreCompact"}
+CLAUDE_EVENTS = {"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PreCompact"}   # UserPromptSubmit: M4-27
 
 
 def _shipped_files():

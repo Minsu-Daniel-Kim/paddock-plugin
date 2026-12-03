@@ -1,7 +1,7 @@
 {
   "name": "paddock",
-  "version": "0.1.1",
-  "description": "Paddock: usage switches and session-start note for the local collector.",
+  "version": "0.2.0",
+  "description": "Paddock: usage switches, and the SessionStart and BeforeAgent hooks: the session-start note for the local collector, and a check of your Paddock inbox with one short request to the Paddock server (no model call; nothing from your sessions is sent).",
   "settings": [
     {
       "name": "Paddock: collect automatically",

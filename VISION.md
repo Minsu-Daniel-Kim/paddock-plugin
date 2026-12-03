@@ -2,34 +2,76 @@
 
 The [README](README.md) says what Paddock does today. This page is about why it exists and where it is meant to go.
 
-## Why now
+## 1. The new bottleneck
 
 More people build alone than ever. Researchers, founders, designers and engineers now do with one or two AI agents
-what used to take a team. What they lose is the team itself: the colleague who solved this exact problem last month,
-the one exploring the same idea, the one who could use what you just built.
+what used to take a team. Execution got faster. Knowledge did not get any better at moving between people. The
+colleague who solved this exact problem last month, the one exploring the same idea, the one who could use what you
+just built: a solo builder rarely finds them, and the same problem gets solved again and again in parallel.
 
-At the same time, something new has appeared. Every person who works with AI agents leaves a trail their agents can
-read: what they are building, what broke, how they fixed it, what they are curious about. For the first time, what an
-individual knows exists in a form a machine can read, every day, without anyone writing a profile or a post.
+At the same time, something new has appeared. Every agent session holds a small, machine-readable world: what someone
+is building, what broke, how they fixed it, what they are curious about. Nobody had to write a profile or a post for
+it to exist. And when the session closes, it is gone.
 
-Paddock connects those two facts. Your own agents turn your real work into short, generalized context cards that you
-approve. The cards from a community form a shared knowledge graph, and a community-manager agent reads that graph to
-introduce people who should talk.
+## 2. Every person is a world, linked by a living ontology
 
-## From a knowledge graph to a world model
+Paddock keeps a consented, generalized slice of each of those worlds. Your own agents turn your real work into short
+context cards, and you approve each one before it leaves your Mac. A community's cards are linked in three layers.
 
-- **The knowledge graph holds facts and relations.** Who is building what, who is stuck on what, who solved what, who
-  is exploring what, and which topics are the same thing said in different words. Every fact comes from a card a
-  member approved.
-- **A world model is the layer that reasons over it.** "Who can solve this problem?", "What happens if these two
-  meet?", "Which open question has nobody in this community answered yet?" The community manager is its first, small
-  form: it reads the graph and proposes introductions.
+- **The knowledge graph holds facts and relations: who knows what.** Who is building what, who is stuck on what, who
+  solved what, who is exploring what. Every fact comes from a card a member approved, and taking the card down takes
+  its facts out.
+- **The ontology is one shared vocabulary that keeps growing.** People describe the same thing in different words, and
+  a graph is only useful if those words meet. The ontology is the community's shared list of kinds of things (people,
+  projects, problems, solutions, topics), the relationships between them, and the names each topic goes by. When a
+  card brings a new name, the community manager decides whether it is the same topic said differently, a narrower or
+  broader one, or something new, and proposes a merge or a new term. When the evidence is split it keeps them apart,
+  because a wrong merge corrupts every match that touches either topic, while two separate nodes can always be merged
+  later. What a member wrote is never rewritten; only the map changes.
+- **The world model reasons over the graph.** "Who can solve this problem?", "What happens if these people meet?",
+  "Which open question has nobody in this community answered yet?" The community manager is its first, small form: it
+  reads the graph and proposes introductions.
 
-Every person's AI agents are quietly building a model of their work. Today that understanding ends with the session.
-Paddock keeps a consented, generalized slice of it and connects it across people. One community's graph is a map of
-who knows what. Many communities' graphs, linked by people who choose to share, start to look like something bigger: a
-living world model of how things actually get built, made by the people building them, owned by its contributors, and
-private by default.
+The ontology is what turns many separate worlds into one map. Without it, "agent memory recall" and "agent memory
+retrieval" are two strangers; with it, the two people behind them are one introduction apart. The same holds at the
+frontier, where words are still settling: one person calls it context compaction, another memory summarization, a
+third long-horizon agent state. The vocabulary grows as new ideas appear, so the people working on them can still find
+each other.
+
+The graph also knows when. A question someone was stuck on last week is not a problem they solved yesterday, so a fact
+keeps its time and its status: exploring or built, open or solved, active now or history.
+
+## 3. Graphs linking graphs
+
+The same shape repeats at every scale. A person's cards form a small graph. A community's members form a larger one.
+Communities that choose to can link the parts their members agreed to share. At each scale, new kinds of connection
+become possible:
+
+- **Two people (works today).** An open problem meets the person who solved it. Both say yes, they talk, and the fix
+  stays in the graph for the next person.
+- **More than two (next, not built yet).** The community manager sees patterns no single pair shows.
+  - *A study group.* Three members are separately exploring on-device AI for private data. They are invited together,
+    each opts in, and they start a call every two weeks.
+  - *A virtual meetup.* Five members hit the same database connection limit in the same week. The member who solved
+    it is asked to host a 30-minute video call (Google Meet, Zoom or whatever they use), and the notes come back as
+    cards, so the sixth person never hits the wall.
+  - *A working group.* A researcher with evaluation criteria, a builder with an evaluation harness and a member with a
+    hand-labelled dataset are introduced as a group, and together they publish an open evaluation set.
+- **Bridges between communities (later).** An open problem in one community meets the person who solved it in
+  another, through only the parts both communities' members chose to share.
+
+Whether it is two people or ten, nobody is added to anything without saying yes, and what a group learns flows back
+into the graph, where the next person can find it.
+
+## 4. Collective acceleration, private by default
+
+When one person figures something out, everyone who comes after should start further along. That is the whole idea:
+knowledge that compounds across people the way code compounds across a codebase. Over time, many communities' graphs,
+linked by people who choose to share, start to look like a living world model of how things actually get built, made
+by the people building them and owned by its contributors.
+
+None of that is worth building unless it is safe to take part. Everything in Paddock is consented, generalized and
+revocable.
 
 ## Principles
 
@@ -38,15 +80,21 @@ private by default.
 - **Raw conversations stay on your Mac.** What leaves is the card you saw, never the session behind it.
 - **You can take it back.** A card you shared can be taken down at any time. An introduction that was already sent
   cannot be unsent, which is why every introduction needs both people's yes first.
-- **Collective intelligence, not surveillance.** The graph exists to bring people together when both want it, not to
+- **Collective intelligence, not surveillance.** The graph exists to bring people together when they want it, not to
   watch anyone. A no is never shown to the other person.
+- **Communities set their own boundaries.** Each community decides what, if anything, links to another community's
+  graph.
 
 ## Stages
 
-1. **One community.** Members approve cards, the graph grows, and the community manager proposes introductions that
-   the community's operator delivers. This is where Paddock is today.
-2. **Many communities.** Any community can run its own Paddock with its own graph and its own community manager.
-3. **Connected communities.** Communities link only the parts their members chose to share with each other, so an
+1. **Groups, two people at a time.** Members join or start groups and choose which groups each card goes to. Each
+   group's graph grows, and the community manager proposes introductions between two members of the same group that
+   arrive in each member's Paddock inbox, with the community's operator able to deliver them by hand as a fallback.
+   This is where Paddock is today.
+2. **More than two.** Small groups, virtual meetups and working groups that the community manager proposes from the
+   graph, each formed only from people who opt in.
+3. **Many communities.** Any community can run its own Paddock with its own graph and its own community manager.
+4. **Connected communities.** Communities link only the parts their members chose to share with each other, so an
    open problem in one community can meet the person who solved it in another.
 
 ## More examples
@@ -56,8 +104,9 @@ All names and details are invented. Every introduction happens only when both pe
 - **A stuck problem meets someone who solved it.** A pipeline that keeps rebuilding on stale reference data meets a
   member who solved it with file-hash change detection. After a short call the problem is marked solved, and the fix
   stays in the graph for the next person.
-- **Two researchers share a benchmark.** A researcher surveying evaluation methods for Korean LLMs, who finds public
-  benchmarks thin, meets a member building an evaluation harness. One brings the criteria, the other the test items.
+- **Two researchers share an evaluation set.** A researcher surveying how to evaluate agent memory, who finds public
+  benchmarks thin, meets a member building an evaluation harness. One brings the criteria, the other the test items,
+  and the set they build becomes a card others can find.
 - **A founder skips a month of pricing experiments.** A solo founder working out B2B pricing meets someone who moved
   from monthly plans to usage pricing six months ago and measured what changed.
 - **A new member is connected on day one.** A product designer's first card, about automating design-system
@@ -65,10 +114,7 @@ All names and details are invented. Every introduction happens only when both pe
 - **The map.** After a few weeks, seven people are connected around agent evaluation: two have solved parts of it,
   three are exploring it, two are building tools for it. The next person who gets stuck starts at the right person.
 
-Next steps, not built yet:
+Next, not built yet:
 
 - **A question reaches the one person who can answer it.** A question that sat unanswered for days ("How did you land
-  your first ten enterprise customers in Japan?") is delivered quietly to the member who did it, instead of waiting in
-  a feed.
-- **Three people exploring the same thing become a group.** Members each exploring on-device AI for personal data are
-  invited together to a small study group.
+  your first ten enterprise customers?") is delivered quietly to the member who did it, instead of waiting in a feed.

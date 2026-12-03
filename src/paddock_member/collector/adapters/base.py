@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import time
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -67,7 +66,6 @@ class SessionFile:
     agent: str
     path: str
     root: str            # config dir / CODEX_HOME / store dir it was found under
-    host: str            # where it ran from, as far as the path tells: default | orca | app | cli | ide
     session_id: str
 
 
@@ -180,7 +178,3 @@ def add_file(turn: Turn, path) -> None:
 def home_glob(pattern: str) -> list[str]:
     import glob
     return glob.glob(os.path.join(config.scan_home(), pattern))
-
-
-def now() -> float:
-    return time.time()

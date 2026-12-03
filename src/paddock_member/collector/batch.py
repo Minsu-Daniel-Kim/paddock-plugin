@@ -1,7 +1,7 @@
-"""Batch step: session notes -> contribute_context v1 drafts (action-engine §6.1), second secret scan.
+"""Batch step: session notes -> contribute_context v1 drafts, second secret scan.
 No network here: drafts go to the local outbox (outbox/store.py), which sends only what the member approved.
 
-One draft = one project (project_key) and one sharing category (member-agent §13.3): notes are grouped by project
+One draft = one project (project_key) and one sharing category: notes are grouped by project
 before the model sees them (pipeline.run_batch), and a draft whose notes come from more than one project is dropped.
 """
 from __future__ import annotations
@@ -10,15 +10,13 @@ import hashlib
 import ipaddress
 import json
 import re
-import time
 import uuid
-from collections import Counter
 
 from . import config, digest, prompts
 from ..local import policy
 from ..local import secrets as redact
 
-# Namespace of the deterministic idempotency keys of collector drafts (member-agent §7-1).
+# Namespace of the deterministic idempotency keys of collector drafts.
 NAMESPACE = uuid.UUID("3b0b6c55-4f0e-4a39-9d7e-2c1f8e6a5d10")
 _URL = re.compile(r"^(https?)://([^/?#\s]+)([/?#][^\s]*)?$", re.I)
 
@@ -29,7 +27,7 @@ def norm_label(label: str) -> str:
 
 def public_url(url) -> str | None:
     """Only plain public http(s) URLs: no credentials, no port, no localhost/private IPs/internal TLDs.
-    (Parsed with a pattern: urllib is imported only by api.py, MBR-13.)"""
+    (Parsed with a pattern: urllib is imported only by api.py.)"""
     if not isinstance(url, str) or not url.strip():
         return None
     m = _URL.match(url.strip())
@@ -46,11 +44,6 @@ def public_url(url) -> str | None:
     except ValueError:
         pass
     return url.strip()
-
-
-def free_text(payload: dict) -> str:
-    """Free-text fields of a contribute_context payload (security-data §8 F-10). IDs and enums excluded."""
-    return redact.free_text(payload)
 
 
 def scan_payload(payload: dict) -> list[str]:
@@ -96,8 +89,9 @@ def check_mapping(d: dict) -> bool:
     return False
 
 
-def build_payload(d: dict, notes: list[dict], chunks: dict, arm: str, now: float) -> dict | None:
-    """One validated draft -> contribute_context v1 payload, or None if it breaks the contract."""
+def build_payload(d: dict, notes: list[dict], chunks: dict, key_salt: str, now: float) -> dict | None:
+    """One validated draft -> contribute_context v1 payload, or None if it breaks the contract. `key_salt` goes into
+    the idempotency key (the collector's fixed pipeline.KEY_SALT, or a request's own content hash)."""
     d = card_to_draft(d)
     if not check_mapping(d):
         return None
@@ -121,10 +115,10 @@ def build_payload(d: dict, notes: list[dict], chunks: dict, arm: str, now: float
         observed = now
     pkey, _cwds = project_of(chs)
     if pkey is None:
-        return None             # unknown folder or more than one project: never one draft (member-agent §13.3)
+        return None             # unknown folder or more than one project: never one draft
     status = d.get("status") if d.get("status") not in (None, "none") else None
     note_ids = sorted(n["note_id"] for n in used)
-    ikey = str(uuid.uuid5(NAMESPACE, "|".join([arm, d["category"], d["predicate"], norm_label(d["label"]),
+    ikey = str(uuid.uuid5(NAMESPACE, "|".join([key_salt, d["category"], d["predicate"], norm_label(d["label"]),
                                                   str(status), ",".join(note_ids)])))
     evidence = [{"evidence_id": f"e{i + 1}", "summary": d["evidence_summary"],
                  "source": {"kind": "session", "ref": r}} for i, r in enumerate(refs[:5])]
@@ -151,45 +145,31 @@ def summary(d: dict) -> str:
     return f"[{d.get('category')}] {d.get('label')}\n{d.get('description') or ''}".rstrip()
 
 
-def envelope(payload: dict, d: dict, notes: list[dict], chunks: dict, arm: str, batch_id: str, now: float,
-             state: str) -> dict:
+def envelope(payload: dict, d: dict, notes: list[dict], chunks: dict, batch_id: str, now: float, state: str) -> dict:
+    """The ledger's record of one draft: the payload, the card it was made from, and what handoff needs."""
     used = [n for n in notes if n["note_id"] in set(d.get("note_ids") or [])]
     chs = [chunks[n["chunk_id"]] for n in used if n["chunk_id"] in chunks]
     card = None
     if "context" in d:          # card-v2: the structured card next to the payload (local only, never sent)
         card = {k: d.get(k) for k in ("project", "context", "what", "how", "status", "talk_to_me_if")}
-    red = Counter()
-    for c in chs:
-        red.update(json.loads(c["redactions"] or "[]"))
     pkey, cwds = project_of(chs)
     return {
         "draft_id": payload["idempotency_key"].replace("-", "")[:10],
         "project_key": pkey,
         "source_cwds": cwds,
         "summary": summary(d),
-        "arm": arm,
         "state": state,                     # ready | held (ask_before_send / first review) | declined
         "batch_id": batch_id,
         "created_at": config.iso(now),
         "source_agents": sorted({c["agent"] for c in chs}),
-        "launchers": sorted({c["launcher"] or "?" for c in chs}),
-        "session_kinds": sorted({c["kind"] for c in chs}),
-        "note_ids": sorted(n["note_id"] for n in used),
-        "change": d.get("change"),
-        "redactions_in_inputs": dict(red),
-        "scan": "pass",
         "prompt_version": prompts.PROMPT_VERSION if card else None,
         "card": card,
         "contribute_context": payload,
     }
 
 
-def batch_id_for(arm: str, note_ids: list[str]) -> str:
-    return hashlib.sha256((arm + "|" + ",".join(sorted(note_ids))).encode()).hexdigest()[:16]
-
-
-def now() -> float:
-    return time.time()
+def batch_id_for(key_salt: str, note_ids: list[str]) -> str:
+    return hashlib.sha256((key_salt + "|" + ",".join(sorted(note_ids))).encode()).hexdigest()[:16]
 
 
 def redact_draft_text(d):

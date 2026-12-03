@@ -36,7 +36,7 @@ def test_MBR_12_identity_change_quarantines(env, server, monkeypatch, capsys, ch
     env.auth.token = TOKEN_A2                            # logs in again with a working token
     send.send_due()
     assert server.contribution_posts() == [] and store.load(ref.split("@")[0])["state"] == "quarantined"
-    assert cli.main(["outbox", "approve", store.ref(store.load(ref.split("@")[0]))]) == 0   # re-approved by name
+    assert cli.main(["outbox", "approve", store.ref(store.load(ref.split("@")[0]), [])]) == 0   # re-approved by name
     assert len(server.contribution_posts()) == 1
 
 

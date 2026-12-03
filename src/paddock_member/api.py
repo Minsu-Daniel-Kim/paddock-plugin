@@ -1,4 +1,4 @@
-"""THE ONLY MODULE IN THIS PACKAGE THAT OPENS A NETWORK CONNECTION (member-agent §13.5, MBR-13).
+"""THE ONLY MODULE IN THIS PACKAGE THAT OPENS A NETWORK CONNECTION.
 
 - Destination: one HTTPS origin fixed in the build (`RELEASE_ORIGIN`). A release build (`BUILD = "release"`) ignores
   `PADDOCK_API_URL` and the config file's `api_url`; only a development build reads them (and then also allows
@@ -8,8 +8,28 @@
   TLS verification is the stdlib default (`ssl.create_default_context()`).
 - The token comes from the Keychain (`paddock_member.auth.read_token`) right before each request. It is never
   logged, printed, stored, or put in an exception; callers only ever see its fingerprint (sha256, first 16 hex).
-- Headers: `X-Paddock-Client: paddock_member/<version>` and `X-Paddock-Source-Agent: <agent>` (action-engine §9.4).
-- Routes: `GET /v1/me`, `POST /v1/contributions`, `POST /v1/contributions/{id}/retract` (action-engine §6.2).
+- Headers: `X-Paddock-Client: paddock_member/<version>` and `X-Paddock-Source-Agent: <agent>`.
+- Routes: `GET /v1/me`, `POST /v1/contributions`, `POST /v1/contributions/{id}/retract`;
+  the Paddock inbox: `GET /v1/inbox` (presents waiting items: only on `paddock inbox`),
+  `GET /v1/inbox/summary` (no side effect: the background run and the agent hooks, `inbox/live.py`),
+  `POST /v1/inbox/{delivery_id}/respond` and `PUT /v1/me/contact` (after the member typed a confirmation at their
+  terminal, or run by their agent with the member's own words from the conversation, `--said`; inbox/commands.py,
+  a guard against an agent's mistake, not a security boundary: see SECURITY.md), and messages between two connected
+  members: `POST /v1/connections/{id}/messages`, `GET /v1/connections/{id}/messages`, `POST /v1/connections/{id}/close`.
+- Login, devices and profile (`auth/`, `profile/`): `POST /v1/auth/login/start` (the
+  Keychain token, when there is one, goes along as `Authorization` so the server can connect the new login to the same
+  member; there is never another host to send it to), `POST /v1/auth/login/poll` (no `Authorization`: the poll token is
+  in the body), `POST /v1/auth/logout`, `GET /v1/me/devices`, `POST /v1/me/devices/{id}/revoke`, `GET /v1/me/profile`
+  and `PATCH /v1/me/profile`. The server alone talks to the login provider: this client knows no provider address,
+  endpoint or client id, and opens only the verification URL the server gave (in the browser, `https` only).
+- Groups (`groups/`): reads `GET /v1/groups`, `/v1/groups/mine`, `/v1/groups/{slug}` and its `topics`, `members`,
+  `members/{handle}`, `request-preview`, `leave-preview`, `requests`, `invites`, and `POST /v1/invites/preview` (the
+  invite code goes in the body, never in a URL); writes (each with an `Idempotency-Key` and one confirmation: the
+  member's words `member_words` or `confirmed_in_terminal: true`) `POST /v1/groups`, `PATCH /v1/groups/{slug}`, and
+  under `/v1/groups/{slug}`: `join`, `requests`, `requests/mine` (DELETE), `requests/{id}/decide`, `invites`,
+  `invites/{id}` (DELETE), `leave`, `members/{handle}/remove`, `members/{handle}/role`, `sharing`, `share-existing`,
+  `connect`. Every path segment is checked against its shape (slug, handle, UUID) before a request is made. An invite
+  link's host is never contacted: only its code is sent, to this origin.
 - No telemetry, no update check, no other host.
 """
 
@@ -21,12 +41,12 @@ import json
 import os
 import re
 import ssl
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from . import __version__, config
 
 BUILD = "release"
-# The production API origin this build talks to: the Render service paddock-api (M4-15; see README "Release").
+# The production API origin this build talks to (fixed in each release; see SECURITY.md).
 RELEASE_ORIGIN = "https://paddock-api-ec9c.onrender.com"
 DEV_URL_ENV = "PADDOCK_API_URL"
 SOURCE_AGENTS = ("claude_code", "codex", "gemini_cli", "antigravity", "manual")
@@ -34,19 +54,92 @@ TIMEOUT_S = 20.0
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 _LOOPBACK = ("127.0.0.1", "localhost", "::1")
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+WORDS_MAX = 500          # member_words: the member's own words from the conversation (server contract 1-500)
+SESSION_REF_MAX = 200
+MESSAGE_MAX = 2000       # a message between connected members (server contract 1-2000)
+LABEL_MAX = 64           # login client_label (server contract 1-64)
+SLUG = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$")       # group slug and member handle: 3-30 characters
+INVITE_CODE = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
+GROUP_POLICIES = ("open", "request", "invite")
+SHARING_MODES = ("auto", "ask", "off")
+
+
+_CODE = re.compile(r"^[a-z0-9_.]{1,64}$")
+_DIGEST = re.compile(r"^[0-9a-f]{16}$")
+_RETRY = re.compile(r"^[0-9][0-9T:.+Z-]{0,39}$")
+UNEXPECTED_CODE = "unexpected"
+# Set when a request in this process could not reach the server (`offline`: nothing delivered). `cli.main` reads it to
+# end the command's output with one line for the member (an agent's sandbox may block the network); never content.
+_offline_seen = False
+
+
+def offline_seen() -> bool:
+    return _offline_seen
+
+
+def reset_offline() -> None:
+    global _offline_seen
+    _offline_seen = False
+
+
+def _offline(reason: str | None = None) -> ApiError:
+    global _offline_seen
+    _offline_seen = True
+    return ApiError("offline", reason=reason)
+
+
+def _code(value: object) -> str | None:
+    """A server error code as this client passes it on: only `[a-z0-9_.]{1,64}`; any other string (escape sequences,
+    words meant for an agent) becomes `UNEXPECTED_CODE`, so nothing the server wrote reaches the screen unchecked."""
+    if value is None:
+        return None
+    return value if isinstance(value, str) and _CODE.fullmatch(value) else UNEXPECTED_CODE
+
+
+def _words(member_words: str, session_ref: str | None) -> dict:
+    if not isinstance(member_words, str) or not 1 <= len(member_words) <= WORDS_MAX:
+        raise ApiError("invalid", reason="member_words")
+    out = {"member_words": member_words}
+    if session_ref:
+        out["session_ref"] = str(session_ref)[:SESSION_REF_MAX]
+    return out
+
+
+def _segment(value: str | None, what: str) -> str:
+    """A slug or handle used in a path: lower case, 3-30 of `a-z 0-9 -`, else nothing is sent."""
+    if not isinstance(value, str) or not SLUG.fullmatch(value):
+        raise ApiError("invalid", reason=what)
+    return value
+
+
+def _uuid(value: str | None, what: str) -> str:
+    if not isinstance(value, str) or not _UUID.fullmatch(value):
+        raise ApiError("invalid", reason=what)
+    return value
 
 
 class ApiError(Exception):
-    """kind: no_token | unauthenticated | forbidden | not_found | conflict | invalid | offline (not delivered) |
+    """kind: no_token | unauthenticated | forbidden | not_found | conflict | invalid | rate_limited | gone | pending |
+    offline (not delivered) |
     unknown_result (may have reached the server) | unavailable | redirect | bad_response | origin_not_allowed.
-    `code` and `reason` are the server's error code and reason code only; there is never content or a token here."""
+    `code`, `message_code` and `reason` are the server's error code, message code and reason code only, and `interval`
+    its `details.interval` (seconds, `login.slow_down`); there is never content or a token here. A group request
+    refused with `groups.summary_changed` also carries the server's new preview (`preview`: `{display, data}`, drawn by
+    `display` like any answer) and its `summary_digest`; `groups.request_cooldown` its `retry_after` (when it is a
+    number or a timestamp-shaped string)."""
 
-    def __init__(self, kind: str, status: int | None = None, code: str | None = None, reason: str | None = None):
+    def __init__(self, kind: str, status: int | None = None, code: str | None = None, reason: str | None = None,
+                 message_code: str | None = None, interval: int | None = None):
         super().__init__(kind if reason is None else f"{kind} ({reason})")
         self.kind = kind
         self.status = status
         self.code = code
         self.reason = reason
+        self.message_code = message_code
+        self.interval = interval
+        self.preview: dict | None = None
+        self.summary_digest: str | None = None
+        self.retry_after: str | None = None
 
 
 def _origin(url: str) -> str:
@@ -96,32 +189,219 @@ class Api:
 
     def contribute(self, body: dict, source_agent: str = "manual", expect_token_fp: str | None = None) -> dict:
         """`expect_token_fp`: send only if the Keychain token read for this request still has this fingerprint (the
-        approval's binding, member-agent §13.6); otherwise nothing is sent (ApiError identity_changed)."""
+        approval's binding); otherwise nothing is sent (ApiError identity_changed)."""
         return self._request("POST", "/v1/contributions", body, source_agent, expect_token_fp)
 
     def retract(self, contribution_id: str, idempotency_key: str, source_agent: str = "manual") -> dict:
-        if not _UUID.match(contribution_id or ""):
+        if not _UUID.fullmatch(contribution_id or ""):
             raise ApiError("invalid", reason="contribution_id")
         return self._request("POST", f"/v1/contributions/{contribution_id}/retract",
                              {"idempotency_key": idempotency_key}, source_agent)
 
+    def inbox(self, source_agent: str = "manual") -> dict:
+        """`GET /v1/inbox`: {"items": [InboxItem], "unread": int}. Side effect on the server: waiting
+        Deliveries become `presented` and every item gets a read mark, so only `paddock inbox` calls this."""
+        return self._request("GET", "/v1/inbox", None, source_agent)
+
+    def inbox_summary(self, source_agent: str = "manual") -> dict:
+        """`GET /v1/inbox/summary`: {"new": int, "items": [preview]}. Changes nothing on the server (the background run
+        and the agent hooks ask only this)."""
+        return self._request("GET", "/v1/inbox/summary", None, source_agent)
+
+    def respond(self, delivery_id: str, response: str, idempotency_key: str, source_agent: str = "manual",
+                member_words: str | None = None, session_ref: str | None = None) -> dict:
+        """`POST /v1/inbox/{delivery_id}/respond`. Only `paddock inbox respond` calls this: either after the member typed
+        the confirmation word at their own terminal (`confirmed_in_terminal`), or run by the member's agent with the
+        member's own words from the conversation (`member_words`, 1-500 characters; the server records the answer as
+        relayed by the agent, with those words)."""
+        if not _UUID.fullmatch(delivery_id or ""):
+            raise ApiError("invalid", reason="delivery_id")
+        if response not in ("accepted", "declined"):
+            raise ApiError("invalid", reason="response")
+        if not idempotency_key:
+            raise ApiError("invalid", reason="idempotency_key")
+        if member_words is None:
+            body: dict = {"response": response, "confirmed_in_terminal": True}
+        else:
+            body = {"response": response, **_words(member_words, session_ref)}
+        return self._request("POST", f"/v1/inbox/{delivery_id}/respond", body, source_agent,
+                             headers={"Idempotency-Key": idempotency_key})
+
+    def send_message(self, connection_id: str, text: str, idempotency_key: str, source_agent: str = "manual",
+                     member_words: str | None = None, session_ref: str | None = None) -> dict:
+        """`POST /v1/connections/{id}/messages` {"text", "member_words"?, "session_ref"?} -> {"message_id"}."""
+        if not _UUID.fullmatch(connection_id or ""):
+            raise ApiError("invalid", reason="connection_id")
+        if not isinstance(text, str) or not 1 <= len(text) <= MESSAGE_MAX:
+            raise ApiError("invalid", reason="text")
+        if not idempotency_key:
+            raise ApiError("invalid", reason="idempotency_key")
+        body = {"text": text, **(_words(member_words, session_ref) if member_words is not None else {})}
+        return self._request("POST", f"/v1/connections/{connection_id}/messages", body, source_agent,
+                             headers={"Idempotency-Key": idempotency_key})
+
+    def messages(self, connection_id: str, limit: int = 50, source_agent: str = "manual") -> dict:
+        """`GET /v1/connections/{id}/messages?limit=N`: {"connection", "messages"}; the server marks them read."""
+        if not _UUID.fullmatch(connection_id or ""):
+            raise ApiError("invalid", reason="connection_id")
+        return self._request("GET", f"/v1/connections/{connection_id}/messages?limit={max(1, min(int(limit), 50))}",
+                             None, source_agent)
+
+    def close_connection(self, connection_id: str, source_agent: str = "manual", member_words: str | None = None,
+                         session_ref: str | None = None) -> dict:
+        """`POST /v1/connections/{id}/close` {"member_words"?, "session_ref"?} (no body without words): neither side
+        can send afterwards."""
+        if not _UUID.fullmatch(connection_id or ""):
+            raise ApiError("invalid", reason="connection_id")
+        body = _words(member_words, session_ref) if member_words is not None else None
+        return self._request("POST", f"/v1/connections/{connection_id}/close", body, source_agent)
+
+    def set_contact(self, text: str, source_agent: str = "manual") -> dict:
+        """`PUT /v1/me/contact`: the contact text shown only to members the member is connected with."""
+        return self._request("PUT", "/v1/me/contact", {"text": text}, source_agent)
+
+    # ------------------------------------------------------------------ login, devices, profile
+
+    def login_start(self, client_label: str, client_version: str, source_agent: str = "manual") -> dict:
+        """`POST /v1/auth/login/start` {client_label, client_version} -> {poll_token, user_code, verification_uri,
+        verification_uri_complete?, expires_in, interval}. The Keychain token of this origin, if any, is sent as
+        `Authorization` (an earlier member's login is connected to the same member); none is needed."""
+        body = {"client_label": client_label[:LABEL_MAX], "client_version": client_version[:64]}
+        return self._request("POST", "/v1/auth/login/start", body, source_agent, auth="optional")
+
+    def login_poll(self, poll_token: str, notice_version: int, consent: dict, source_agent: str = "manual") -> dict:
+        """`POST /v1/auth/login/poll` {poll_token, notice_version, consent} -> {token, member, needs_handle,
+        handle_suggestion?}; 428 / 429 / 403 / 409 / 410 / 503 as `ApiError` (`message_code`, `interval`). No
+        `Authorization`. The answer holds the new token once: the caller puts it in the Keychain and nowhere else."""
+        body = {"poll_token": poll_token, "notice_version": notice_version, "consent": consent}
+        return self._request("POST", "/v1/auth/login/poll", body, source_agent, auth="none")
+
+    def logout(self, source_agent: str = "manual") -> dict:
+        """`POST /v1/auth/logout` -> {"status": "revoked"}: the server revokes the token of this request."""
+        return self._request("POST", "/v1/auth/logout", None, source_agent)
+
+    def devices(self, source_agent: str = "manual") -> dict:
+        """`GET /v1/me/devices` -> {display, data: {devices: [{credential_id, label, created_at, expires_at, current}]}}."""
+        return self._request("GET", "/v1/me/devices", None, source_agent)
+
+    def revoke_device(self, credential_id: str, source_agent: str = "manual") -> dict:
+        """`POST /v1/me/devices/{credential_id}/revoke` -> {"status": "revoked"} (404 for anything not the member's)."""
+        if not _UUID.fullmatch(credential_id or ""):
+            raise ApiError("invalid", reason="credential_id")
+        return self._request("POST", f"/v1/me/devices/{credential_id}/revoke", None, source_agent)
+
+    def profile(self, source_agent: str = "manual") -> dict:
+        """`GET /v1/me/profile` -> {display, data: {handle, display_name, bio, bio_state, profile_hidden, email}}."""
+        return self._request("GET", "/v1/me/profile", None, source_agent)
+
+    def set_profile(self, fields: dict, idempotency_key: str, source_agent: str = "manual",
+                    member_words: str | None = None, session_ref: str | None = None) -> dict:
+        """`PATCH /v1/me/profile` {handle?, display_name?, bio?, profile_hidden?} plus one confirmation: the member's
+        words from the conversation (`member_words`, run by their agent) or `confirmed_in_terminal: true` (the member
+        confirmed at their own terminal)."""
+        allowed = {"handle", "display_name", "bio", "profile_hidden"}
+        if not fields or set(fields) - allowed:
+            raise ApiError("invalid", reason="fields")
+        if not idempotency_key:
+            raise ApiError("invalid", reason="idempotency_key")
+        confirmation = _words(member_words, session_ref) if member_words is not None else {"confirmed_in_terminal": True}
+        return self._request("PATCH", "/v1/me/profile", {**fields, **confirmation}, source_agent,
+                             headers={"Idempotency-Key": idempotency_key})
+
+    # ------------------------------------------------------------------ groups
+
+    def groups_mine(self, source_agent: str = "manual") -> dict:
+        """`GET /v1/groups/mine` -> {display, data: {groups: [{slug, role, sharing_mode, ...}], requests}}."""
+        return self._request("GET", "/v1/groups/mine", None, source_agent)
+
+    def groups_browse(self, q: str | None = None, cursor: str | None = None, source_agent: str = "manual") -> dict:
+        """`GET /v1/groups?q=&cursor=` (listed, active groups)."""
+        query = []
+        if q:
+            query.append("q=" + quote(q[:100], safe=""))
+        if cursor:
+            if not cursor.isdigit() or len(cursor) > 9:
+                raise ApiError("invalid", reason="cursor")
+            query.append(f"cursor={cursor}")
+        return self._request("GET", "/v1/groups" + ("?" + "&".join(query) if query else ""), None, source_agent)
+
+    def group(self, slug: str, view: str = "", source_agent: str = "manual", query: str = "") -> dict:
+        """`GET /v1/groups/{slug}[/<view>][?query]`: the group (member view or preview) and its read-only views
+        `topics`, `members`, `request-preview`, `leave-preview`, `requests`, `invites` (or `members/<handle>`)."""
+        views = {"", "topics", "members", "request-preview", "leave-preview", "requests", "invites"}
+        if view.startswith("members/"):
+            _segment(view.split("/", 1)[1], "handle")
+        elif view not in views:
+            raise ApiError("invalid", reason="view")
+        path = f"/v1/groups/{_segment(slug, 'slug')}" + (f"/{view}" if view else "") + (f"?{query}" if query else "")
+        return self._request("GET", path, None, source_agent)
+
+    def group_topics(self, slug: str, tree: bool = False, source_agent: str = "manual") -> dict:
+        return self.group(slug, "topics", source_agent, "tree=true" if tree else "")
+
+    def group_members(self, slug: str, topic: str | None = None, source_agent: str = "manual") -> dict:
+        return self.group(slug, "members", source_agent, ("topic=" + quote(topic[:100], safe="")) if topic else "")
+
+    def group_member(self, slug: str, handle: str, source_agent: str = "manual") -> dict:
+        return self.group(slug, f"members/{handle}", source_agent)
+
+    def invite_preview(self, code: str, source_agent: str = "manual") -> dict:
+        """`POST /v1/invites/preview {code}`: the code goes in the body (never in a URL), to this origin only."""
+        if not isinstance(code, str) or not INVITE_CODE.fullmatch(code):
+            raise ApiError("invalid", reason="invite_code")
+        return self._request("POST", "/v1/invites/preview", {"code": code}, source_agent)
+
+    def group_write(self, method: str, slug: str | None, sub: str, fields: dict, idempotency_key: str,
+                    source_agent: str = "manual", member_words: str | None = None,
+                    session_ref: str | None = None) -> dict:
+        """One group write: `method /v1/groups[/{slug}][/{sub}]` with `fields` plus one confirmation, the member's
+        words from the conversation (`member_words`, run by their agent) or `confirmed_in_terminal: true` (the member
+        confirmed at their own terminal). `sub` is one of the write routes (`join`, `requests`, `requests/mine`,
+        `requests/<uuid>/decide`, `invites`, `invites/<uuid>`, `leave`, `members/<handle>/remove`,
+        `members/<handle>/role`, `sharing`, `share-existing`, `connect`) or "" (create, edit)."""
+        routes = {("POST", ""), ("PATCH", ""), ("POST", "join"), ("POST", "requests"), ("DELETE", "requests/mine"),
+                  ("POST", "invites"), ("POST", "leave"), ("PUT", "sharing"), ("POST", "share-existing"),
+                  ("POST", "connect")}
+        parts = sub.split("/") if sub else []
+        if len(parts) == 3 and (method, parts[0], parts[2]) == ("POST", "requests", "decide"):
+            _uuid(parts[1], "request_id")
+        elif len(parts) == 2 and (method, parts[0]) == ("DELETE", "invites"):
+            _uuid(parts[1], "invite_id")
+        elif len(parts) == 3 and parts[0] == "members" and (method, parts[2]) in (("POST", "remove"), ("PUT", "role")):
+            _segment(parts[1], "handle")
+        elif (method, sub) not in routes:
+            raise ApiError("invalid", reason="route")
+        if (method == "POST" and sub == "") != (slug is None):
+            raise ApiError("invalid", reason="slug")
+        if not idempotency_key:
+            raise ApiError("invalid", reason="idempotency_key")
+        confirmation = _words(member_words, session_ref) if member_words is not None else {"confirmed_in_terminal": True}
+        path = "/v1/groups" + (f"/{_segment(slug, 'slug')}" if slug is not None else "") + (f"/{sub}" if sub else "")
+        return self._request(method, path, {**fields, **confirmation}, source_agent,
+                             headers={"Idempotency-Key": idempotency_key})
+
     # ------------------------------------------------------------------ transport
 
     def _request(self, method: str, path: str, body: dict | None, source_agent: str,
-                 expect_token_fp: str | None = None) -> dict:
+                 expect_token_fp: str | None = None, headers: dict | None = None, auth: str = "required") -> dict:
+        """`auth`: `required` (no Keychain token: `no_token`, nothing sent), `optional` (sent when there is one) or
+        `none` (never sent)."""
         p = urlsplit(self.origin)
+        extra = headers or {}
         headers = {"Accept": "application/json", "X-Paddock-Client": f"paddock_member/{__version__}",
                    "X-Paddock-Source-Agent": source_agent if source_agent in SOURCE_AGENTS else "manual"}
+        headers.update({k: v for k, v in extra.items() if k == "Idempotency-Key" and isinstance(v, str)})
         data = None
         if body is not None:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        token = config.read_token(self.origin)
-        if not token:
+        token = config.read_token(self.origin) if auth != "none" else None
+        if not token and auth == "required":
             raise ApiError("no_token")
-        if expect_token_fp is not None and token_fingerprint(token) != expect_token_fp:
+        if expect_token_fp is not None and (not token or token_fingerprint(token) != expect_token_fp):
             raise ApiError("identity_changed")
-        headers["Authorization"] = f"Bearer {token}"
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         del token
         if p.scheme == "https":
             conn: http.client.HTTPConnection = http.client.HTTPSConnection(
@@ -132,16 +412,18 @@ class Api:
             try:
                 conn.connect()
             except ssl.SSLError:
-                raise ApiError("offline", reason="tls") from None
+                raise _offline("tls") from None
             except OSError:
-                raise ApiError("offline") from None
+                raise _offline() from None
             try:
                 conn.request(method, path, body=data, headers=headers)
                 resp = conn.getresponse()
                 raw = resp.read(MAX_RESPONSE_BYTES)
             except (OSError, http.client.HTTPException):
                 # The request may have reached the server: only a resend with the same key is safe.
-                raise ApiError("unknown_result" if method == "POST" else "offline") from None
+                if method == "GET":
+                    raise _offline() from None
+                raise ApiError("unknown_result") from None
         finally:
             headers.pop("Authorization", None)
             conn.close()
@@ -157,13 +439,31 @@ class Api:
                 raise ApiError("bad_response", status)
             return doc
         err = doc.get("error") if isinstance(doc, dict) else None
-        code = err.get("code") if isinstance(err, dict) and isinstance(err.get("code"), str) else None
-        reason = None
+        code = _code(err.get("code")) if isinstance(err, dict) else None
+        reason = message_code = interval = None
         if isinstance(err, dict):
             details = err.get("details") if isinstance(err.get("details"), dict) else {}
-            reason = details.get("reason") if isinstance(details.get("reason"), str) else err.get("message_code")
-            reason = reason if isinstance(reason, str) else None
-        kind = {401: "unauthenticated", 403: "forbidden", 404: "not_found", 409: "conflict", 422: "invalid"}.get(status)
+            message_code = _code(err.get("message_code"))
+            reason = _code(details.get("reason")) if details.get("reason") is not None else message_code
+            raw_interval = details.get("interval")
+            if isinstance(raw_interval, int) and not isinstance(raw_interval, bool) and 0 < raw_interval <= 3600:
+                interval = raw_interval
+        kind = {401: "unauthenticated", 403: "forbidden", 404: "not_found", 409: "conflict", 410: "gone",
+                422: "invalid", 428: "pending", 429: "rate_limited"}.get(status)
         if kind is None:
-            kind = ("unknown_result" if method == "POST" else "unavailable") if status >= 500 else "bad_response"
-        raise ApiError(kind, status, code, reason)
+            kind = ("unavailable" if method == "GET" else "unknown_result") if status >= 500 else "bad_response"
+        error = ApiError(kind, status, code, reason, message_code, interval)
+        if isinstance(err, dict):
+            details = err.get("details") if isinstance(err.get("details"), dict) else {}
+            digest = details.get("summary_digest")
+            if isinstance(digest, str) and _DIGEST.fullmatch(digest):
+                error.summary_digest = digest
+            retry = details.get("retry_after")
+            if isinstance(retry, int) and not isinstance(retry, bool) and retry >= 0:
+                error.retry_after = str(retry)
+            elif isinstance(retry, str) and _RETRY.fullmatch(retry):
+                error.retry_after = retry
+            preview = doc.get("preview") if isinstance(doc, dict) else None
+            if message_code == "groups.summary_changed" and isinstance(preview, dict):
+                error.preview = {"display": preview.get("display"), "data": preview.get("data")}
+        raise error

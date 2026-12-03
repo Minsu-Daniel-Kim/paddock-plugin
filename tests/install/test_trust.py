@@ -7,6 +7,7 @@ import re
 import tomllib
 
 from paddock_member import api
+from paddock_member import config as member_config
 from paddock_member.collector import config
 from paddock_member.install import setup_hooks
 from paddock_member.local import secrets
@@ -51,7 +52,8 @@ def test_no_runtime_dependencies():
 
 
 def test_redaction_is_on_and_cannot_be_turned_off():
-    assert not any("redact" in k or "secret" in k for k in vars(config.Settings()))
+    knobs = [*vars(config), *member_config.DEFAULTS]          # collector constants and the member's config.json keys
+    assert not any("redact" in k.lower() or "secret" in k.lower() for k in knobs)
     text, types = secrets.redact("export OPENAI_API_KEY=" + "sk-" + "proj-" + "Ab3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z")
     assert "sk-proj" not in text and types
 

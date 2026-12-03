@@ -1,6 +1,5 @@
 """Model calls for the session note and batch steps, through each agent's own headless CLI on the member's own
-subscription (P-1b design 4). No other model route exists in this package (the P-1b OpenRouter comparison arm was
-removed, member-agent §7-5).
+subscription. No other model route exists in this package.
 
 Every call:
 - argv is a fixed list (shell=False); the prompt goes on stdin (agy: argument).
@@ -9,7 +8,8 @@ Every call:
   CLAUDE_CODE_SKIP_PROMPT_HISTORY=1; the member's PATH, HOME and locale only. Orca/plugin variables are
   not passed on.
 - uses the flags that stop the run from saving a session, loading user hooks/plugins/MCP, or using tools
-  (each flag checked against official docs and by running it; see docs/research/absorption-collector.md).
+  (each flag checked against the agent's official docs and by running it; tests/collector/test_extract_argv.py
+  locks the exact argv and environment).
 """
 from __future__ import annotations
 
@@ -32,26 +32,24 @@ class ExtractError(Exception):
         self.detail = detail[:200]
 
 
-def child_env(settings, runner: str) -> dict:
+def child_env() -> dict:
     env = {k: os.environ[k] for k in _KEEP_ENV if k in os.environ}
     env[config.EXTRACTOR_ENV] = "1"
     env["CLAUDE_CODE_SKIP_PROMPT_HISTORY"] = "1"
-    if runner == "claude" and settings.claude_config_dir:
-        env["CLAUDE_CONFIG_DIR"] = os.path.expanduser(settings.claude_config_dir)
     return env
 
 
 _CONV_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
-def forget_agy(conversation_id, settings) -> bool:
+def forget_agy(conversation_id) -> bool:
     """agy -p always saves the conversation (observed, agy 1.5.21; no flag turns it off). Delete exactly the
     conversation this extraction created, with Antigravity's own command. The id comes from agy's JSON output."""
     if not isinstance(conversation_id, str) or not _CONV_ID.match(conversation_id):
         return False
     try:
         cp = subprocess.run(["agy", "conversations", "clean", "--yes", conversation_id], capture_output=True,
-                            text=True, timeout=60, cwd=config.extract_cwd(), env=child_env(settings, "agy"))
+                            text=True, timeout=60, cwd=config.extract_cwd(), env=child_env())
     except (OSError, subprocess.TimeoutExpired):
         return False
     return cp.returncode == 0
@@ -86,7 +84,7 @@ def _json_from_text(text: str) -> dict:
 
 
 def argv_for(runner: str, model: str | None, schema: dict, prompt: str, tmpdir: str) -> tuple[list, str | None, str | None]:
-    """(argv, stdin text, output file). Exposed so the review document and tests show the exact argv."""
+    """(argv, stdin text, output file). Exposed so tests check the exact argv."""
     schema_json = json.dumps(schema)
     if runner == "claude":
         argv = ["claude", "-p", "--safe-mode", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config",
@@ -116,7 +114,7 @@ def argv_for(runner: str, model: str | None, schema: dict, prompt: str, tmpdir: 
 
 
 def _run_group(argv, stdin, timeout, cwd, env) -> subprocess.CompletedProcess:
-    """subprocess.run in its own process group, so a timeout kills the whole tree (P-1b observed a
+    """subprocess.run in its own process group, so a timeout kills the whole tree (observed: a
     timed-out child keep its request open, orphaned to launchd)."""
     p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                          cwd=cwd, env=env, shell=False, start_new_session=True)
@@ -132,49 +130,45 @@ def _run_group(argv, stdin, timeout, cwd, env) -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess(argv, p.returncode, out, err)
 
 
-def call(runner: str, prompt: str, schema: dict, settings, model: str | None = None,
-         timeout: int = config.CLI_TIMEOUT_SECONDS) -> tuple[dict, dict]:
-    """Run one extraction. Returns (parsed object, usage {in_tokens, out_tokens, cost_usd, model})."""
+def call(runner: str, prompt: str, schema: dict, model: str | None = None,
+         timeout: int = config.CLI_TIMEOUT_SECONDS) -> dict:
+    """Run one extraction. Returns the parsed object (validate() checks it against the schema)."""
     with tempfile.TemporaryDirectory(dir=config.extract_cwd()) as tmpdir:
         argv, stdin, outfile = argv_for(runner, model, schema, prompt, tmpdir)
         try:
-            cp = _run_group(argv, stdin, timeout, config.extract_cwd(), child_env(settings, runner))
+            cp = _run_group(argv, stdin, timeout, config.extract_cwd(), child_env())
         except FileNotFoundError:
             raise ExtractError("missing", argv[0]) from None
         except subprocess.TimeoutExpired:
             raise ExtractError("timeout") from None
         if runner == "agy" and cp.returncode != 0:
             try:
-                forget_agy(json.loads(cp.stdout).get("conversation_id"), settings)
+                forget_agy(json.loads(cp.stdout).get("conversation_id"))
             except (ValueError, AttributeError):
                 pass
         if cp.returncode != 0:
             raise ExtractError(classify(cp.stderr + "\n" + cp.stdout[-2000:]), f"exit {cp.returncode}")
-        usage = {"in_tokens": 0, "out_tokens": 0, "cost_usd": 0.0, "model": model}
         if runner == "claude":
             env = _json_from_text(cp.stdout)
             if env.get("is_error"):
                 raise ExtractError(classify(str(env.get("result", ""))), "is_error")
-            u = env.get("usage") or {}
-            usage.update(in_tokens=int(u.get("input_tokens") or 0), out_tokens=int(u.get("output_tokens") or 0),
-                         cost_usd=float(env.get("total_cost_usd") or 0.0))
             obj = env.get("structured_output")
             if not isinstance(obj, dict):
                 obj = _json_from_text(str(env.get("result") or ""))
-            return obj, usage
+            return obj
         if runner == "codex":
             try:
                 text = open(outfile, encoding="utf-8").read()
             except OSError:
                 raise ExtractError("bad_output", "no output file") from None
-            return _json_from_text(text), usage
+            return _json_from_text(text)
         if runner == "agy":
             env = _json_from_text(cp.stdout)
-            forget_agy(env.get("conversation_id"), settings)
+            forget_agy(env.get("conversation_id"))
             obj = env.get("structured_output")
             if not isinstance(obj, dict):
                 obj = _json_from_text(str(env.get("response") or ""))
-            return obj, usage
+            return obj
     raise ExtractError("missing", runner)
 
 

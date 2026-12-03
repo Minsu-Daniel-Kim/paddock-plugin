@@ -1,6 +1,6 @@
-"""Paddock member client: collector, member CLI and hook installer (member-agent §13).
+"""Paddock member client: collector, member CLI and hook installer.
 
-stdlib only (ADR-020 [020.7]). `api.py` is the only module that opens a network connection.
+Standard library only. `api.py` is the only module that opens a network connection.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"

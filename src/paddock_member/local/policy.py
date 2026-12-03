@@ -1,15 +1,15 @@
-"""Folder policy: may anything from this folder be read, extracted or sent? (security-data §8, member-agent §13.3)
+"""Folder policy: may anything from this folder be read, extracted or sent?
 
 - Off folders: `~/.nitro/policies/projects.json` entries with `"sharing": "off"`, plus this package's own data
   directory (`~/.nitro/paddock`, where extraction runs live: recursion guard).
 - An off folder covers itself and **every path below it** (nested git repositories and folders reached through a
   symlink included): both sides go through `realpath`, then a path-component prefix comparison (so `/a/P-copy` is not
-  inside `/a/P`). This is not a git top-level comparison (Codex P0-2).
+  inside `/a/P`). This is not a git top-level comparison.
 - A session whose working folder is unknown is treated as off (fail closed). So is every folder when the policy file
-  exists but cannot be read or does not have the security-data §8 shape.
+  exists but cannot be read or does not have the expected shape.
 - The check runs before a session's turns are read, before extraction, and right before sending (callers).
 
-`project_key` is the security-data §8 formula: first 32 hex of sha256("paddock-project:v1\\n" + normalized origin URL),
+`project_key` is the first 32 hex of sha256("paddock-project:v1\\n" + normalized origin URL),
 or of "local:" + the repository root without a remote, or "local:" + the folder outside a repository. Repository
 metadata is read from `.git/config` directly (no git subprocess).
 """
@@ -29,7 +29,7 @@ _PROTECTED = ("Desktop", "Documents", "Downloads", "Library/Mobile Documents")
 
 
 class PolicyFileError(Exception):
-    """projects.json exists but is not readable as security-data §8 says."""
+    """projects.json exists but is not readable in the expected shape."""
 
 
 def _real(p: str) -> str:
@@ -95,7 +95,7 @@ def allowed(cwds) -> bool:
     return decide_all(cwds) == "on"
 
 
-# --------------------------------------------------------------------------- writing (setup's question, [016.4])
+# --------------------------------------------------------------------------- writing
 
 def set_off_folders(paths: list[str], now: float | None = None) -> list[str]:
     """Add each folder as `sharing: off` (realpath root). Existing entries are kept; a folder already listed is set
@@ -112,18 +112,8 @@ def set_off_folders(paths: list[str], now: float | None = None) -> list[str]:
                 break
         else:
             entries.append({"root": root, "project_key": project_key(root), "sharing": "off", "updated_at": stamp})
-    write_policy(entries)
-    return written
-
-
-def write_policy(entries: list[dict]) -> None:
     config.write_json_atomic(config.policies_path(), {"schema": 1, "projects": entries})
-
-
-def ensure_policy_file() -> None:
-    """Create an empty policy file (the install question was answered with no folder)."""
-    if not os.path.exists(config.policies_path()):
-        write_policy([])
+    return written
 
 
 # --------------------------------------------------------------------------- project identity
@@ -134,7 +124,7 @@ def _protected(path: str) -> bool:
 
 
 def normalize_origin(url: str) -> str:
-    """security-data §8: lowercase host, user info removed, `git@host:path` -> `https://host/path`, trailing `.git`
+    """Lowercase host, user info removed, `git@host:path` -> `https://host/path`, trailing `.git`
     and `/` removed."""
     u = url.strip()
     m = re.match(r"^[\w.-]+@([\w.-]+):(?!//)(.+)$", u)
@@ -217,7 +207,7 @@ def repo_key(cwd: str | None) -> str | None:
 
 
 def project_key(cwd: str | None) -> str | None:
-    """security-data §8 project_key of the folder (None when the folder is unknown)."""
+    """The project_key of the folder (None when the folder is unknown)."""
     if not cwd:
         return None
     return _key(_repo_ident(cwd) or "local:" + _real(cwd))

@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from fixtures.sessions import FakeRunner, claude_records, good_batch, off, settings, write_agy, write_claude, write_codex
+from fixtures.sessions import FakeRunner, claude_records, good_batch, off, write_agy, write_claude, write_codex
 from paddock_member.collector import batch, config
 from paddock_member.collector import pipeline as collector
 from paddock_member.collector.adapters import ADAPTERS, antigravity, claude_code, codex
@@ -21,7 +21,7 @@ def git_repo(path: str, origin: str | None) -> str:
 
 
 def run():
-    return collector.run(trigger="t", settings=settings(), force_batch=True)
+    return collector.run(baseline=0.0, force_batch=True)
 
 
 def note_prompts_text(env) -> str:
@@ -86,7 +86,7 @@ def test_MBR_11_folder_switched_off_after_draft_is_not_sent(env, server, monkeyp
     [d] = store.all_drafts()
     with monkeypatch.context() as m:
         m.setattr(send, "send_due", lambda *a, **k: {})   # the process stops right after the approval is written
-        results, _ = send.approve([store.ref(d)])
+        results, _ = send.approve([store.ref(d, [])])
     assert results[0][1] == "approved"
     off(env, os.path.dirname(env.project))
     send.send_due()
@@ -94,7 +94,7 @@ def test_MBR_11_folder_switched_off_after_draft_is_not_sent(env, server, monkeyp
     assert store.load(d["draft_id"])["reason"] == "project_off"
 
 
-@pytest.mark.parametrize("notice", [None, 2])
+@pytest.mark.parametrize("notice", [None, 1, 3])
 def test_MBR_11_no_consent_no_scan(env, monkeypatch, notice):
     """MBR-11: without a consent record, or with another notice version, the collector neither scans nor
     extracts; nothing is sent either."""
@@ -102,7 +102,7 @@ def test_MBR_11_no_consent_no_scan(env, monkeypatch, notice):
     write_claude(env, sid="s1")
     for ad in ADAPTERS.values():
         monkeypatch.setattr(ad, "discover", lambda *a: pytest.fail("a session store was scanned"))
-    assert collector.run(trigger="t", settings=settings(), force_batch=True) == {"skipped": "no_consent"}
+    assert collector.run(baseline=0.0, force_batch=True) == {"skipped": "no_consent"}
     assert env.fake.calls == 0 and not os.path.exists(config.ledger_path())
     assert send.send_due() == {"skipped": "no_consent"}
 
@@ -161,7 +161,7 @@ def test_MBR_11_every_folder_of_a_job_chunk_is_rechecked(env, monkeypatch):
     led = Ledger()
     [chunk] = led.q("SELECT * FROM chunks")
     assert sorted(json.loads(chunk["cwds"])) == sorted([a, b])
-    led.db.execute("UPDATE arms SET backoff_until=0, failures=0")
+    led.db.execute("UPDATE runners SET backoff_until=0, failures=0")
     off(env, b)
     env.fake.calls = 0
     run()

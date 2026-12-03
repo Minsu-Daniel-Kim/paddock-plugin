@@ -30,8 +30,10 @@ paddock contribute --input - --agent claude_code <<'JSON'
 JSON
 ```
 
-4. The command prints the draft as `<id>@<hash8>` and every sentence that would be uploaded. Show the member that
-   text exactly and ask whether to share it. Only after an explicit yes for this draft, run
+4. The command prints the draft as `<id>@<hash8>`, the groups it would go to and every sentence that would be
+   uploaded. Show the member that text and those groups exactly and ask whether to share it (for other groups, see
+   `review.md`). If it says the groups could not be checked, there is no reference yet: run `paddock outbox list`
+   later. Only after an explicit yes for this draft, run
    `paddock outbox approve <id>@<hash8>` with the id and hash exactly as printed. For a no, run
    `paddock outbox drop <id>`.
 5. If the command answers that something looks like a credential, rewrite without it and try once more; do not work

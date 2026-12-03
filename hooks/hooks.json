@@ -11,6 +11,18 @@
           }
         ]
       }
+    ],
+    "BeforeAgent": [
+      {
+        "hooks": [
+          {
+            "name": "paddock-member-BeforeAgent",
+            "type": "command",
+            "command": "\"${extensionPath}/plugins/paddock/bin/paddock\" hook gemini_cli BeforeAgent",
+            "timeout": 5000
+          }
+        ]
+      }
     ]
   }
 }
