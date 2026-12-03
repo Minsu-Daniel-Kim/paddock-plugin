@@ -2,9 +2,8 @@
 
 Members of a channel see each other's handle, name, bio, the topics drawn from the cards shared there and the cards
 themselves (`paddock ask`, `references/ask.md`), and ask the channel questions (`references/questions.md`); introductions happen only inside one channel. A channel is open, request (an admin accepts or declines; the default) or
-invite only (not listed). Changes run when the member asks, without `--said`. Joining and sharing more widely need
-the member's words with `--said "..."`: `join`, `share-existing`, `sharing <slug> auto`, and a request that shows
-their topic summary (`--share-profile`).
+invite only (not listed). Changes run when the member asks, without `--said`; `join`, `share-existing`,
+`sharing <slug> auto` and `request --share-profile` take the member's words in `--said "..."` (SKILL.md rule 1).
 
 ## Commands
 
@@ -13,7 +12,8 @@ their topic summary (`--share-profile`).
 | their channels | `paddock channels` |
 | to find one ("find a channel about agent evaluation") | `paddock channels browse agent evaluation` |
 | details, what it talks about | `paddock channels show <slug>`, `paddock channels topics <slug>` |
-| who is in it | `paddock channels members <slug>` (narrow with `--topic "<topic>"`); one person: `paddock channels member <slug> @<handle>` |
+| who is in it | `paddock channels members <slug>` (narrow with `--topic "<topic>"`; each entry shows the member's points); one person: `paddock channels member <slug> @<handle>` |
+| points, the channel's profile, (admins) deciding a proposed profile | `references/channels-profile.md`: `paddock channels points <slug>`, `paddock channels profile <slug>`, `paddock channels profile approve <slug> <version>` or `reject` (the admin's words recommended) |
 | to ask to join | the request steps below; withdraw with `paddock channels cancel <slug>` |
 | to join with an invite link, or an open channel | `paddock channels join <link>` or `paddock channels join <slug>`: the join steps below |
 | to leave | the leave steps below |
@@ -50,8 +50,9 @@ and after their yes run `paddock channels connect <slug> @<handle> --why "<reaso
 no reason). It always
 answers the same way; the member hears back only if the other person accepts.
 
-**Create.** Agree on a name, a slug (3–30 lowercase letters, digits and `-`), the kind (`--policy open`, `request` or
-`invite`) and, if the member wants one, a one-paragraph description (at most 600 characters; leave out
-`--description` otherwise). Show the full description and the sentence `paddock channels create` prints (the
-description is public to everyone who finds the channel). After their yes, run
-`paddock channels create --slug <slug> --name "<name>" --policy request --description "<description>"`.
+**Create.** Agree on a name, the kind (`--policy open`, `request` or `invite`) and, if the member wants them, a slug
+(3–30 lowercase letters, digits and `-`; without `--slug` the server makes one from the name) and a one-paragraph
+description (at most 600 characters; leave out `--description` otherwise). Show the full description and the sentence
+`paddock channels create` prints (the description is public to everyone who finds the channel). After their yes, run
+`paddock channels create --name "<name>" --policy request --description "<description>"` (add `--slug <slug>` when
+they chose one).

@@ -42,12 +42,13 @@ TTY_PATH = "/dev/tty"
 # documents no such variable, so there only the terminal check applies.
 AGENT_ENV_MARKERS = ("CLAUDECODE", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID", "GEMINI_CLI")
 # (environment variable, agent) whose value names the agent session; only its hash is sent (`session_ref`).
-SESSION_ENVS = (("CLAUDE_CODE_SESSION_ID", "claude_code"), ("CODEX_THREAD_ID", "codex"))
+SESSION_ENVS = (("CLAUDE_CODE_SESSION_ID", "claude_code"), ("CODEX_THREAD_ID", "codex"),
+                ("GEMINI_SESSION_ID", "gemini_cli"))
 NAMESPACE = uuid.UUID("5f0b8f6e-2c1d-4e8a-9b7c-3d6a1e4f9c20")
 RESPONSES = {"accept": ("accepted", ("accept",)), "decline": ("declined", ("decline",))}
 CONTACT_MAX = 200
 WORDS_MAX = 500
-MESSAGE_MAX = 2000
+MESSAGE_MAX = 4000          # the server's limit (core/contracts/inbox_api.py)
 PENDING_KEEP_SECONDS = 7 * 24 * 3600
 SAVE_WORDS = ("save",)
 SEND_WORDS = ("send",)
@@ -55,6 +56,25 @@ CLOSE_WORDS = ("close",)
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 EMPTY_MESSAGE = "The message is empty. Nothing was sent."
 EMPTY_WORDS = "--said must hold the member's own words from this conversation. Nothing was sent."
+PLACEHOLDER_WORDS = ("--said holds a placeholder or the example text from the instructions, not the member's own "
+                     "words. Nothing was sent.")
+# What the instructions show in place of the member's words: `<...>`, `...`, and the example texts without brackets.
+_PLACEHOLDER = re.compile(r"<[^<>\n]{1,200}>")
+EXAMPLE_WORDS = frozenset({
+    "the member's words", "the member's own words", "the member's message, verbatim", "the member's message",
+    "the admin's message, verbatim", "the admin's message", "their words", "words", "what the member said",
+    "what the member said in this conversation", "what you said in the conversation", "what the user said",
+    "the member's reply", "the member's reply, verbatim", "request / their yes"})
+
+
+def is_placeholder(words: str) -> bool:
+    """True when `--said` holds a placeholder instead of the member's words: any `<...>`, only dots (`...`, `…`) or
+    quotes, or one of the documented example texts with its brackets or quotes taken off."""
+    if _PLACEHOLDER.search(words or ""):
+        return True
+    core = (words or "").replace("\u2019", "'").replace("\u2026", "...").strip()
+    core = core.strip("\"'\u201c\u201d\u2018[](){} \t\n").strip().rstrip(".").strip().lower()
+    return not core or core in EXAMPLE_WORDS
 RECORDED = "Recorded."
 SENT = "Sent."
 CLOSED = "Conversation closed. Neither of you can send to it any more."
@@ -242,9 +262,13 @@ def source_agent() -> str:
 
 
 def session_ref(args) -> str | None:
-    """The `--session` given, else a content-free reference to the agent session this runs in
-    ("<agent>:<12 hex of sha256(session id)>", as contribution evidence uses), else None."""
-    given = store.clean(getattr(args, "session", None), 200)
+    """The `--session` given (secret-looking values, Paddock tokens and invite links or codes replaced, as for the
+    member's words: `groups.confirm.redact_words`), else a content-free reference to the agent session this runs in
+    ("<agent>:<12 hex of sha256(session id)>", as contribution evidence uses), else None. Every path that stores or
+    sends a session reference goes through here."""
+    from ..groups.confirm import SESSION_MAX, redact_words
+    raw = getattr(args, "session", None)
+    given = redact_words(raw, SESSION_MAX) if raw is not None else ""
     if given:
         return given
     from ..collector.digest import session_ref as ref
@@ -262,6 +286,8 @@ def check_words(raw: str) -> tuple[str | None, str | None]:
     words = store.clean(raw, 10_000, multiline=True)
     if not words:
         return None, EMPTY_WORDS
+    if is_placeholder(words):
+        return None, PLACEHOLDER_WORDS
     if len(words) > WORDS_MAX:
         return None, (f"--said takes up to {WORDS_MAX} characters (now {len(words)}): only the member's sentence "
                       "asking for this, verbatim. Nothing was sent.")

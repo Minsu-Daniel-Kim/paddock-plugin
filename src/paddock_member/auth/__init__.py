@@ -5,6 +5,8 @@ The rest of the client uses only these three:
   `func(args) -> int`).
 - `read_token(origin) -> str | None`: the token for that API origin from the Keychain, read right before a request.
 - `accepted_notice_version() -> int | None`: the data notice version the member accepted (`consent.json`).
+- `delete_tokens(origin) -> bool`: after the account was deleted (`paddock account delete`), remove this Mac's
+  Keychain items for that origin (the member token and a login's poll token).
 
 and, for the first `paddock setup` (one question for the notice and the setup):
 - `notice_summary() -> str`, `notice_digest() -> str`: the data notice summary and the digest of summary + full;
@@ -20,8 +22,8 @@ from __future__ import annotations
 from paddock_member.auth import keychain
 from paddock_member.auth.consent import accepted_notice_version
 
-__all__ = ["EXIT_PENDING", "accepted_notice_version", "continue_login", "login_with_words", "notice_digest",
-           "notice_summary", "read_token", "register"]
+__all__ = ["EXIT_PENDING", "accepted_notice_version", "continue_login", "delete_tokens", "login_with_words",
+           "notice_digest", "notice_summary", "read_token", "register"]
 
 EXIT_PENDING = 3
 """`device.EXIT_PENDING`: the sign-in is still waiting (repeated here so callers need not import `device`)."""
@@ -40,6 +42,18 @@ def read_token(origin: str) -> str | None:
         return keychain.read(origin)
     except keychain.KeychainError:
         return None
+
+
+def delete_tokens(origin: str) -> bool:
+    """Remove the member token and the poll token items for `origin` from the Keychain. True when neither is left
+    (removed or never there); False when the Keychain could not be changed."""
+    ok = True
+    for remove in (keychain.delete, keychain.delete_poll_token):
+        try:
+            remove(origin)
+        except keychain.KeychainError:
+            ok = False
+    return ok
 
 
 def notice_summary() -> str:

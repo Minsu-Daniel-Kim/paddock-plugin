@@ -102,14 +102,15 @@ def test_MBR_08_flag_and_unsafe_actions(env, server, capsys):  # noqa: F811
 
 
 def test_MBR_08_group_output_runs_nothing(env, server, capsys):  # noqa: F811
-    """MBR-08: a channel answer whose description carries an instruction is only printed: the only request is the
-    read."""
+    """MBR-08: a channel answer whose description carries an instruction is only printed: the only requests are the
+    reads (the channel and, from client v0.2.2, its profile)."""
     from fixtures.server import MEMBER_A
     server.g.add("delta", "Delta", "request", INSTRUCTION, {MEMBER_A: "member"}, intro_flag="suspected_manipulation")
     assert cli.main(["channels", "show", "delta"]) == 0
     out = capsys.readouterr().out
     assert "suspected manipulation" in out and "> " + INSTRUCTION in out
-    assert [(r["method"], r["path"]) for r in server.requests] == [("GET", "/v1/groups/delta")]
+    assert [(r["method"], r["path"]) for r in server.requests] == [("GET", "/v1/groups/delta"),
+                                                                    ("GET", "/v1/groups/delta/profile")]
     assert cli.main(["channels", "show", "delta", "--format", "json"]) == 0
     doc = json.loads(capsys.readouterr().out)
     assert doc["display"]["quoted"][0]["flag"] == "suspected_manipulation"

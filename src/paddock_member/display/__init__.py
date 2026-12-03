@@ -55,11 +55,17 @@ MAX_LIST = 50
 MAX_ARGS = 8
 LIMITS = {"title": 200, "body": 4000, "quoted": 4000, "label": 100, "value": 600, "command": 300}
 # The member commands an action may name. `groups` is not one: the CLI says `channels`.
-COMMANDS = ("channels", "inbox", "profile", "outbox", "devices", "card-types", "folders", "ask", "cards", "questions")
-ALLOWED_COMMAND = (r"paddock (?:channels|inbox|profile|outbox|devices|card-types|folders|ask|cards|questions)"
+# `insights` only as `paddock insights approve|decline <card id>`: the action of an `insight_approval` notice, the one
+# place the server gives the card id to the other person.
+COMMANDS = ("channels", "inbox", "profile", "outbox", "devices", "card-types", "folders", "ask", "cards", "questions",
+            "insights")
+INSIGHT_ACTIONS = ("approve", "decline")
+_UUID_ARG = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+ALLOWED_COMMAND = (r"paddock (?:(?:channels|inbox|profile|outbox|devices|card-types|folders|ask|cards|questions)"
                    r"(?: (?:@?[a-z0-9][a-z0-9-]{0,62}|--[a-z][a-z-]{0,30}|[0-9a-f]{6,32}@[0-9a-f]{8}"
                    r"|[a-z0-9][a-z0-9-]{0,62}(?:,[a-z0-9][a-z0-9-]{0,62}){1,9})){0,8}"
-                   r'(?: "[^"\\`$]{1,100}")?')
+                   r'(?: "[^"\\`$]{1,100}")?'
+                   r"|insights (?:approve|decline) [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 """The allow-list as one regular expression (documentation and tests); `allowed_command` also refuses `--said`,
 `--session` and any abbreviation of them, lines longer than 300 characters, and in the one quoted last argument (a
 topic name) control and invisible characters."""
@@ -95,6 +101,9 @@ def allowed_command(command: object, extra: tuple[re.Pattern[str], ...] = ()) ->
     parts = head.split(" ")
     if len(parts) < 2 or parts[0] != "paddock" or parts[1] not in COMMANDS or len(parts) > 2 + MAX_ARGS:
         return None
+    if parts[1] == "insights":
+        ok = topic is None and len(parts) == 4 and parts[2] in INSIGHT_ACTIONS and _UUID_ARG.fullmatch(parts[3])
+        return command if ok else None
     for arg in parts[2:]:
         if arg.startswith("-") and any(o.startswith(arg.split("=", 1)[0]) or arg.startswith(o)
                                        for o in REFUSED_OPTIONS):

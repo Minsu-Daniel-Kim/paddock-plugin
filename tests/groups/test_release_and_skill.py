@@ -12,7 +12,7 @@ from paddock_member.install import setup_hooks
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SKILL = ROOT / "plugins" / "paddock" / "skills" / "paddock"
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 
 
 def test_release_version_files_agree():

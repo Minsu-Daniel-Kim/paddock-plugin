@@ -11,7 +11,8 @@ SKILLS = pathlib.Path(__file__).resolve().parents[2] / "plugins" / "paddock" / "
 REFERENCES = {"contribute": {"contribute"}, "review": {"outbox", "preview"},
               "me": {"me", "retract", "doctor", "login", "logout", "whoami", "devices", "profile", "uninstall"},
               "settings": {"settings", "folders", "card-types", "setup"}, "inbox": {"inbox", "contact"},
-              "channels": {"channels"}, "ask": {"ask", "cards"}, "questions": {"questions"}}
+              "channels": {"channels"}, "channels-profile": {"channels"}, "ask": {"ask", "cards"}, "questions": {"questions"},
+              "insights": {"insights", "inbox"}, "account": {"account", "whoami"}}
 # `paddock <command>` in inline code, or at the start of a line in a code block (M4-16: plain `paddock`, no placeholder)
 # (commands and subcommands may hold a hyphen: `paddock card-types`, `paddock channels share-existing`)
 COMMAND = re.compile(r"(?:`|^)paddock[ \t]+([a-z][a-z-]*)(?:[ \t]+([a-z][a-z-]*))?", re.M)
@@ -58,3 +59,28 @@ def test_paddock_skill_routes_and_references_real_commands():
     for rule in ("explicit yes", "exactly as `paddock` prints", "secret", "permission prompt",
                  'never do: turn "ask before sharing" off'):
         assert rule in text, rule
+
+
+def test_skill_frontmatter_is_valid_yaml():
+    """The SKILL.md frontmatter parses as YAML, so a loader that needs valid frontmatter registers the skill: each line
+    is `key: value`, and a value is either a JSON string (a valid YAML double-quoted scalar) or a plain scalar with no
+    `: `, ` #` or leading YAML indicator. (PyYAML is not a dependency; when it is installed, it is used as well.)"""
+    import json
+    text = (SKILLS / "paddock" / "SKILL.md").read_text(encoding="utf-8")
+    assert text.startswith("---\n")
+    front = text.split("---\n", 2)[1]
+    parsed = {}
+    for line in front.splitlines():
+        key, sep, value = line.partition(": ")
+        assert sep and re.fullmatch(r"[a-z][a-z-]*", key), line[:60]
+        if value.startswith('"'):
+            parsed[key] = json.loads(value)
+        else:
+            assert ": " not in value and " #" not in value and value[:1] not in "!&*[]{}|>'%@`,?-#", line[:60]
+            parsed[key] = value
+    assert parsed["name"] == "paddock" and "Also in any language the member uses" in parsed["description"]
+    try:
+        import yaml
+    except ImportError:
+        return
+    assert yaml.safe_load(front) == parsed

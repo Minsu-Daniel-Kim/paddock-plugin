@@ -51,6 +51,9 @@ def test_CK_23_batch_words_bind_selected_cards_and_audiences(world, monkeypatch,
         assert cli.main(["outbox", "approve", "--batch", b8, "--said", WORDS, *argv]) == 2
         assert "Nothing was approved" in capsys.readouterr().out
     assert cli.main(["outbox", "approve", "--batch", b8, "1", "3"]) == 2      # no words: nothing
+    # a channel the member is not in, named with #: not sent to the default channels instead
+    assert cli.main(["outbox", "approve", "--batch", b8, "--said", "share 1 only to #delta", "1"]) == 2
+    assert "#delta" in capsys.readouterr().out
     assert world.contribution_posts() == []
     assert all(store.load(i)["state"] == "pending" for i in ids)
 

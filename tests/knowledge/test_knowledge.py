@@ -70,17 +70,18 @@ def test_CK_24_question_post_requires_said_and_local_check(world, capsys, kind, 
     gid = world.g.groups["alpha"]["group_id"]
     assert body["audience_group_ids"] == [gid] and body["kind"] == "contribute" and "member_words" not in body
     if kind == "ask":
-        assert body["card_kind"] == "question" and body["scope"] == {"sharing_category": "technical_problems"}
+        assert body["card_kind"] == "question" and body["scope"]["sharing_category"] == "technical_problems"
         [p] = body["proposals"]
         assert (p["predicate"], p["status"], p["object"]["new"]["type"]) == ("LOOKING_FOR", "open", "Question")
         assert p["object"]["new"]["label"] == "How do you retry flaky evals?"
         assert p["object"]["new"]["description"] == good[2]
     else:
         assert body["card_kind"] == "answer" and body["answers_contribution_id"] == QID
-        assert body["scope"] == {"sharing_category": "solved"}
+        assert body["scope"]["sharing_category"] == "solved"
         [p] = body["proposals"]
         assert (p["predicate"], p["object"]) == ("SOLVED", {"node_id": QNODE})
         assert body["evidence"] == [{"evidence_id": "e1", "summary": good[3]}] and p["evidence_ids"] == ["e1"]
+    assert set(body["scope"]) == {"sharing_category", "project_key"}       # the folder, as card drafts carry it
     # Running the same command again (an unknown result) reuses the idempotency key: it arrives once.
     assert cli.main([*good, "--said", WORDS]) == 0
     keys = {r["body"]["idempotency_key"] for r in _contributions(world)}
@@ -148,6 +149,14 @@ def test_CK_24_ask_refuses_secret_and_helpful_marks_once(world, capsys):
     stable Idempotency-Key and no confirmation."""
     assert cli.main(["ask", f"why does {GH} fail"]) == 2
     assert world.requests == [] and GH not in capsys.readouterr().out
+    # A credential in a URL parameter (the outbox scanner's url_credential_param) is refused the same way, for `ask`
+    # and for the channel search words that would go into the request URL.
+    url = "https://api.example.test/v1/items?access_token=" + "Zq7" + "example123"
+    for argv in (["ask", f"why does {url} return 401"], ["channels", "browse", "retry", url]):
+        assert cli.main(argv) == 2, argv
+        out = capsys.readouterr().out
+        assert "url_credential_param" in out and "example123" not in out
+    assert world.requests == []
     world.knowledge[("POST", f"/v1/questions/{QID}/helpful")] = (200, {"display": {"title": "Marked as helpful"},
                                                                        "data": {"status": "marked"}})
     assert cli.main(["questions", "helpful", QID, "--cm"]) == 0

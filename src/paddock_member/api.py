@@ -35,6 +35,14 @@
   `GET /v1/cards/{id}`, `GET /v1/groups/{slug}/questions`, `GET /v1/questions/{id}`, `POST /v1/questions/{id}/helpful`
   (an `Idempotency-Key`), and `GET /v1/inbox?peek=true` (no read marks). Questions and answers go out through
   `POST /v1/contributions` (`card_kind`), only after the local secret check and with the member's words.
+  Channel points and profile: `GET /v1/groups/{slug}/points`, `GET /v1/groups/{slug}/profile`,
+  `POST /v1/groups/{slug}/profile/{version}/decide` (an `Idempotency-Key`, an optional confirmation), and the two
+  routes without login, `GET /v1/public/channels` and `GET /v1/public/channels/{slug}`: the Keychain token is never
+  sent to them.
+- Insight cards and the account (`insights/`, `account/`): an insight card goes out through `POST /v1/contributions`
+  (`card_kind: insight`, the conversation's id, `counterpart_approval`); the other person decides with
+  `POST /v1/insights/{id}/decide` (an `Idempotency-Key`; approving needs one confirmation); `DELETE /v1/me`
+  (`{handle}` and one confirmation, an `Idempotency-Key`) deletes the member's account.
 - No telemetry, no update check, no other host.
 """
 
@@ -72,6 +80,7 @@ SHARING_MODES = ("auto", "ask", "off")
 # The server's card type fields (`SharingCategoriesV1`), the only keys `PUT /v1/me/card-types` takes.
 ASK_MAX = 500            # `POST /v1/ask` question (server contract 1-500)
 QUESTION_STATES = ("open", "answered", "all")
+POINTS_WINDOWS = ("30d", "all")
 CARD_TYPE_FIELDS = ("projects", "technical_problems", "solved", "interests", "resources", "availability")
 
 
@@ -482,6 +491,77 @@ class Api:
             raise ApiError("invalid", reason="idempotency_key")
         return self._request("POST", f"/v1/questions/{qid}/helpful", {"answer": answer}, source_agent,
                              headers={"Idempotency-Key": idempotency_key})
+
+    # ------------------------------------------------------------------ channel points and profile
+
+    def points(self, slug: str, window: str = "30d", source_agent: str = "manual") -> dict:
+        """`GET /v1/groups/{slug}/points?window=30d|all` -> {display, data: {window, members: [{handle, display_name,
+        total, by_kind}]}} (members only; 404 otherwise)."""
+        if window not in POINTS_WINDOWS:
+            raise ApiError("invalid", reason="window")
+        return self._request("GET", f"/v1/groups/{_segment(slug, 'slug')}/points?window={window}", None, source_agent)
+
+    def channel_profile(self, slug: str, source_agent: str = "manual") -> dict:
+        """`GET /v1/groups/{slug}/profile` -> {display, data: {approved, proposed}} (members; `proposed` only for the
+        channel's owner and admins)."""
+        return self._request("GET", f"/v1/groups/{_segment(slug, 'slug')}/profile", None, source_agent)
+
+    def decide_profile(self, slug: str, version: int, decision: str, idempotency_key: str,
+                       source_agent: str = "manual", member_words: str | None = None, session_ref: str | None = None,
+                       confirmed_in_terminal: bool = False) -> dict:
+        """`POST /v1/groups/{slug}/profile/{version}/decide` {decision: approve|reject} plus an optional confirmation
+        (the member's words are recommended and recorded, not required) and an `Idempotency-Key` (owner and admins)."""
+        if decision not in ("approve", "reject"):
+            raise ApiError("invalid", reason="decision")
+        if not isinstance(version, int) or isinstance(version, bool) or not 1 <= version <= 1_000_000:
+            raise ApiError("invalid", reason="version")
+        if not idempotency_key:
+            raise ApiError("invalid", reason="idempotency_key")
+        body = {"decision": decision, **_confirmation(member_words, session_ref, confirmed_in_terminal)}
+        return self._request("POST", f"/v1/groups/{_segment(slug, 'slug')}/profile/{version}/decide", body,
+                             source_agent, headers={"Idempotency-Key": idempotency_key})
+
+    def public_channels(self, q: str | None = None, source_agent: str = "manual") -> dict:
+        """`GET /v1/public/channels?q=` (no login: the Keychain token is never sent) -> {channels: [{slug, name,
+        member_count, purpose, active_topics}]}: listed channels, the data shape itself (no display)."""
+        query = ("?q=" + quote(q[:100], safe="")) if q else ""
+        return self._request("GET", "/v1/public/channels" + query, None, source_agent, auth="none")
+
+    def public_channel(self, slug: str, source_agent: str = "manual") -> dict:
+        """`GET /v1/public/channels/{slug}` (no login: the token is never sent) -> {name, slug, intro, join_policy,
+        member_count, profile, members: [{handle, display_name, bio}]} for a listed, active channel (else 404)."""
+        return self._request("GET", f"/v1/public/channels/{_segment(slug, 'slug')}", None, source_agent, auth="none")
+
+    # ------------------------------------------------------------------ insight cards and the account
+
+    def decide_insight(self, contribution_id: str, decision: str, idempotency_key: str, source_agent: str = "manual",
+                       member_words: str | None = None, session_ref: str | None = None,
+                       confirmed_in_terminal: bool = False) -> dict:
+        """`POST /v1/insights/{id}/decide` {decision: approve|decline} plus a confirmation and an `Idempotency-Key`
+        (only the card's other person; 404 `insights.not_found` otherwise) -> {display?, data: {state}}. Approving
+        without a confirmation is refused here, before any request (the server says 400 `confirmation_required`)."""
+        if decision not in ("approve", "decline"):
+            raise ApiError("invalid", reason="decision")
+        if not idempotency_key:
+            raise ApiError("invalid", reason="idempotency_key")
+        body = {"decision": decision, **_confirmation(member_words, session_ref, confirmed_in_terminal)}
+        if decision == "approve" and len(body) == 1:
+            raise ApiError("invalid", reason="confirmation_required")
+        return self._request("POST", f"/v1/insights/{_uuid(contribution_id, 'contribution_id')}/decide", body,
+                             source_agent, headers={"Idempotency-Key": idempotency_key})
+
+    def delete_account(self, handle: str, idempotency_key: str, source_agent: str = "manual",
+                       member_words: str | None = None, session_ref: str | None = None,
+                       confirmed_in_terminal: bool = False) -> dict:
+        """`DELETE /v1/me` {handle, member_words | confirmed_in_terminal} with an `Idempotency-Key` -> {display?,
+        data: {status: deleted}}. Cannot be undone; without a confirmation nothing is sent."""
+        if not idempotency_key:
+            raise ApiError("invalid", reason="idempotency_key")
+        body = {"handle": _segment(handle, "handle"),
+                **_confirmation(member_words, session_ref, confirmed_in_terminal)}
+        if len(body) == 1:
+            raise ApiError("invalid", reason="confirmation_required")
+        return self._request("DELETE", "/v1/me", body, source_agent, headers={"Idempotency-Key": idempotency_key})
 
     # ------------------------------------------------------------------ transport
 

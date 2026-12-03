@@ -192,6 +192,15 @@ def free_text(body: Mapping) -> str:
     return "\n".join(text for _, text in free_text_fields(body))
 
 
+def scan_text(text: str) -> list[str]:
+    """Rule names that match one free text, from both lists (the same check `scan_payload` makes on a card). Empty =
+    clean. Used for every other text that leaves this Mac: `paddock ask`, questions, answers, insight cards and the
+    public channel search."""
+    if not text:
+        return []
+    return sorted(set(scan(text)) | set(_server_rules(text)))
+
+
 def scan_payload(body: Mapping) -> list[str]:
     """Rule names that match any free-text field of the body, from both lists. Empty = clean."""
     hits: set[str] = set()

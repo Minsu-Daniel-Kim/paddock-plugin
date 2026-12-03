@@ -318,9 +318,13 @@ def _approve_cmd(args) -> int:
 
 def _said(raw: str) -> tuple[str | None, str | None]:
     from ..groups.confirm import WORDS_MAX, redact_words
+    from ..inbox.commands import is_placeholder
     words = redact_words(raw, 0)
     if not words:
         return None, "--said must hold the member's own words from this conversation. Nothing was approved."
+    if is_placeholder(words):
+        return None, ("--said holds a placeholder or the example text from the instructions, not the member's own "
+                      "words. Nothing was approved.")
     if len(words) > WORDS_MAX:
         return None, (f"--said takes up to {WORDS_MAX} characters (now {len(words)}): only the member's sentence, "
                       "verbatim. Nothing was approved.")

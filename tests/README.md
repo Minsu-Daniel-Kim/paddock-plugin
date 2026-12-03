@@ -15,7 +15,8 @@ server on a local `http.server` (`fixtures/`). No test talks to the real Paddock
 | `collector/` | session discovery, digests, folder policy, extraction (argv and environment of the agent CLIs), drafts, switches |
 | `send/` | approving and sending drafts: transport, pinned origin, identity binding, retries |
 | `inbox/` | the Paddock inbox: hooks, local copy, `--peek`, answers, messages between connected members |
-| `knowledge/` | `paddock ask`, `paddock cards show`, channel questions and answers |
+| `knowledge/` | `paddock ask`, `paddock cards show`, channel questions and answers, insight cards |
+| `account/` | `paddock account delete`: the account on the server, then the hooks, the Keychain items and `~/.paddock` on this Mac |
 | `install/` | `paddock setup` / `uninstall`, the plugin layout, the skill, member-facing wording, what the public source may contain |
 
 ## Test names with an ID
@@ -37,4 +38,5 @@ one means, so the names stay meaningful here.
 | `GRP_22` | The channel commands (`paddock channels ...`, no `groups` alias) draw the server's display shape with no per-kind code and show only suggested commands on the allow-list; routine changes go without a confirmation (never a made-up terminal one), while joining, sharing existing cards, channel sharing `auto` and `paddock card-types on|off` make no request without the member's words or their terminal; the outbox binds each approval to its channels |
 | `ACT_26` | Answering an introduction (`paddock inbox respond`): the member's own words (`--said`) or the confirmation typed at their own terminal are sent when given; from an agent's tool shell without them the answer goes with no confirmation field, never a claimed terminal one |
 | `CK_24` | The channel knowledge commands (`paddock ask`, `cards show`, `questions`) draw the server's display shape, with other members' text only as quotes; `questions ask` and `questions answer` make no request at all without the member's words or when the text looks like a secret, and send exactly one contribution of the right card kind otherwise |
+| `CK_25` | Insight cards and deleting the account: `insights draft` reads the conversation on this Mac and shows the other person's text only as quotes; `insights send` makes no request without the member's words or with a secret-looking text, and otherwise sends one insight card bound to the conversation (the other person approves first with `--counterpart-content`); `insights approve` makes no request without a confirmation; after `account delete` succeeds the Keychain items and `~/.paddock` are gone |
 | `ACT_28` | Outputs say only what happened to the member's own request (recorded, sent, closed), never anything about the other person's answer, whether they read a message or whether they are waiting |

@@ -37,3 +37,4 @@ Never ask the member for a token; none is ever printed.
   with `paddock devices`.
 - "Uninstall Paddock" (the member asks for it in this conversation): run `paddock uninstall --apply` yourself and
   show what it removed; do not send them to a terminal. Local data stays in `~/.paddock` until they delete it.
+- "Delete my Paddock account": only when they say so clearly; follow `account.md` (`paddock account delete`).

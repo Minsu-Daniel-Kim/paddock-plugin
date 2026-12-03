@@ -10,7 +10,8 @@ runs `paddock outbox approve --batch <b8> --said "<the member's words>" 1 3 --ch
 - the words must agree with the selection: when they hold card numbers, exactly the numbers chosen; when they hold
   none, only the whole batch may be chosen. Every channel of the member's that the words name must be the chosen
   channels (`--channels`), and `--channels` must name only channels the words name; without `--channels` the words may
-  name no channel or exactly the default ones. Otherwise nothing is approved;
+  name no channel or exactly the default ones. A channel the words mark with `#` (`#gamma`) that is not one of the
+  member's active channels stops the approval too, naming it. Otherwise nothing is approved;
 - each chosen draft is then approved through `send.approve` with its `<id>@<hash8>` for the chosen channels, and the
   approval record keeps that reference, the channel IDs and the member's words (`member_words`, secret-looking values
   replaced). Drafts not chosen stay waiting.
@@ -29,6 +30,8 @@ APPROVABLE = ("pending", "quarantined")
 # "#2" count; "alpha2", "v3", "2.5" do not).
 _NUMBER = re.compile(r"(?<![A-Za-z0-9_.-])(\d{1,3})(?![A-Za-z0-9_]|\.\d)")
 _PLACEHOLDER = re.compile(r"<[^<>\n]{1,200}>")
+# A channel the member marks with `#` in their words ("only to #gamma"): a slug, not a card number ("#2").
+_HASH_SLUG = re.compile(r"(?<![A-Za-z0-9_])#([a-z0-9][a-z0-9-]{1,28}[a-z0-9])(?![a-z0-9-])")
 
 
 def items(drafts: list[dict]) -> list[dict]:
@@ -49,6 +52,12 @@ def numbers_in(words: str) -> set[int]:
 def channels_in(words: str, slugs: list[str]) -> set[str]:
     low = (words or "").lower()
     return {s for s in slugs if re.search(rf"(?<![a-z0-9-]){re.escape(s)}(?![a-z0-9-])", low)}
+
+
+def unknown_channels(words: str, slugs: list[str]) -> list[str]:
+    """`#<slug>` names in the member's words that are not among their active channels (pure numbers excluded)."""
+    mine = set(slugs)
+    return sorted({s for s in _HASH_SLUG.findall((words or "").lower()) if not s.isdigit() and s not in mine})
 
 
 def parse_picks(tokens: list[str], total: int) -> list[int] | None:
@@ -72,6 +81,11 @@ def words_problem(words: str, picks: list[int], total: int, chosen: list[str] | 
     """Why the member's words do not match the selection, or None when they do."""
     if _PLACEHOLDER.search(words):
         return "--said holds a placeholder, not the member's words"
+    unknown = unknown_channels(words, my_slugs)
+    if unknown:
+        return (f"the member's words name {', '.join('#' + s for s in unknown)}, which "
+                f"{'is not a channel' if len(unknown) == 1 else 'are not channels'} you are an active member of "
+                "(`paddock channels` lists yours)")
     named = numbers_in(words)
     if named and named != set(picks):
         return (f"the member's words name card{'s' if len(named) > 1 else ''} {_nums(named)}, but the selection is "

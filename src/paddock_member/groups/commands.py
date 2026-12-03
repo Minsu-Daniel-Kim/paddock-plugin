@@ -4,7 +4,9 @@ draws the answer with `display.render`; `--format json` prints `{display, data}`
 
 Reads, run at once: `paddock channels` (my channels and my waiting requests), `browse [words]`, `show <slug|link>`,
 `topics <slug> [--tree]`, `members <slug> [--topic T]`, `member <slug> @handle`, `requests <slug>`, `invites <slug>`,
-and the read-only `--preview` of `request` and `leave`.
+`points <slug>`, `profile <slug>`, and the read-only `--preview` of `request` and `leave`. `browse` and `show` add the
+channel's approved profile and, without a login, use the public routes; `members` adds each member's points
+(`knowledge/channels.py`, which also holds `points` and `profile [approve|reject <slug> <version>]`).
 
 Changes: `request`, `cancel`, `join`, `leave`, `share-existing`, `sharing`, `create`, `edit`, `invite`,
 `invites <slug> revoke <id>`, `approve`, `deny`, `remove`, `role`, `connect`. Routine changes go without a confirmation
@@ -67,6 +69,7 @@ _LINK_PATH = re.compile(r"^/j/([A-Za-z0-9_-]{1,200})/?$")
 MESSAGES = {
     "groups.not_found": "Channel not found (it does not exist, is not listed, or you may not see it).",
     "groups.forbidden": "Only an admin of this channel can do that.",
+    "channels.not_found": "Channel not found (it does not exist or is not listed).",
     "groups.invite_unavailable": "This invite cannot be used (expired, revoked, used up, or not a valid link).",
     "groups.slug_taken": "That slug is taken. Pick another one.",
     "groups.create_limit": "You have created as many channels as one person may.",
@@ -211,8 +214,8 @@ def cmd_mine(args) -> int:
 
 
 def cmd_browse(args) -> int:
-    words = " ".join(args.words).strip() or None
-    return _read(args, lambda api: api.groups_browse(words, args.cursor, source_agent()))
+    from ..knowledge import channels
+    return channels.browse(args, " ".join(args.words).strip() or None)
 
 
 def cmd_show(args) -> int:
@@ -223,7 +226,8 @@ def cmd_show(args) -> int:
     if slug is None:
         _p("Give a channel slug (for example eval-builders) or an invite link (…/j/<code>). " + NOTHING_SENT)
         return 2
-    return _read(args, lambda api: api.group(slug, "", source_agent()))
+    from ..knowledge import channels
+    return channels.show(args, slug)
 
 
 def _need_slug(raw: str) -> str | None:
@@ -241,7 +245,10 @@ def cmd_topics(args) -> int:
 def cmd_members(args) -> int:
     slug = _need_slug(args.slug)
     topic = clean(args.topic, 100) if args.topic else None
-    return 2 if slug is None else _read(args, lambda api: api.group_members(slug, topic, source_agent()))
+    if slug is None:
+        return 2
+    from ..knowledge.channels import add_points
+    return _read(args, lambda api: add_points(api, slug, api.group_members(slug, topic, source_agent())))
 
 
 def cmd_member(args) -> int:
@@ -447,11 +454,13 @@ def invite_lines(link: str, data: dict, uses_asked: int | None, listing=None) ->
 
 
 def cmd_create(args) -> int:
-    slug = _slug(args.slug or "")
-    if slug is None:
-        _p("--slug is 3-30 characters: lowercase letters, digits and -, starting and ending with a letter or digit. "
-           + NOTHING_SENT)
-        return 2
+    slug = None
+    if args.slug is not None:           # optional: without one the server makes it from the name
+        slug = _slug(args.slug)
+        if slug is None:
+            _p("--slug is 3-30 characters: lowercase letters, digits and -, starting and ending with a letter or "
+               "digit. " + NOTHING_SENT)
+            return 2
     name, why = _text(args.name, NAME_MAX, "--name")
     intro, why2 = (None, None) if args.intro is None else _text(args.intro, INTRO_MAX, "--description", multiline=True)
     if name is None or (args.intro is not None and intro is None):
@@ -459,9 +468,11 @@ def cmd_create(args) -> int:
         return 2
     if not _secret_rule_check(name, intro):
         return 2
-    shown = "\n".join([PUBLIC_SENTENCE, "", f"New channel: {name} (@{slug}) · {POLICY_LABELS[args.policy]}",
+    at = f"@{slug}" if slug else "slug made from the name by the server"
+    shown = "\n".join([PUBLIC_SENTENCE, "", f"New channel: {name} ({at}) · {POLICY_LABELS[args.policy]}",
                        *(["Channel description, in full:", _quoted(intro)] if intro else ["No description."])])
-    fields = {"slug": slug, "name": name, "policy": args.policy, **({"intro": intro} if intro else {})}
+    fields = {**({"slug": slug} if slug else {}), "name": name, "policy": args.policy,
+              **({"intro": intro} if intro else {})}
     return _change(args, None, "POST", "", fields, shown, ("create",))
 
 
@@ -805,13 +816,23 @@ def verified_summary(doc: object) -> tuple[list[str], str] | None:
 # ============================================================================================ parser
 
 
+def _points(args) -> int:
+    from ..knowledge import channels
+    return channels.cmd_points(args)
+
+
+def _profile(args) -> int:
+    from ..knowledge import channels
+    return channels.cmd_profile(args)
+
+
 def cmd_groups(args) -> int:
     handlers = {None: cmd_mine, "browse": cmd_browse, "show": cmd_show, "topics": cmd_topics, "members": cmd_members,
                 "member": cmd_member, "request": cmd_request, "cancel": cmd_cancel, "join": cmd_join,
                 "leave": cmd_leave, "share-existing": cmd_share_existing, "sharing": cmd_sharing,
                 "create": cmd_create, "edit": cmd_edit, "invite": cmd_invite, "invites": cmd_invites,
                 "requests": cmd_requests, "approve": cmd_decide, "deny": cmd_decide, "remove": cmd_remove,
-                "role": cmd_role, "connect": cmd_connect}
+                "role": cmd_role, "connect": cmd_connect, "points": _points, "profile": _profile}
     return handlers[getattr(args, "groups_cmd", None)](args)
 
 
@@ -863,7 +884,7 @@ def register(sub) -> None:
     p.add_argument("slug")
     p.add_argument("mode", choices=["auto", "ask", "off"])
     p = gs.add_parser("create", allow_abbrev=False, parents=write, help="create a channel")
-    p.add_argument("--slug", required=True)
+    p.add_argument("--slug", help="optional: 3-30 lowercase letters, digits and - (default: made from the name)")
     p.add_argument("--name", required=True)
     p.add_argument("--description", dest="intro",
                    help="optional: the channel description, one paragraph, public to everyone who finds the channel")
@@ -903,4 +924,11 @@ def register(sub) -> None:
     p.add_argument("slug")
     p.add_argument("handle", metavar="@handle")
     p.add_argument("--why", help="optional: why you want to talk (up to 300 characters; they read it)")
+    p = gs.add_parser("points", allow_abbrev=False, parents=[fmt],
+                      help="how members' cards and answers were used in a channel (members only)")
+    p.add_argument("slug")
+    p.add_argument("--window", choices=["30d", "all"], default="30d")
+    p = gs.add_parser("profile", allow_abbrev=False, parents=write,
+                      help="a channel's profile; (admins) `approve|reject <slug> <version>` decides a proposed version")
+    p.add_argument("target", nargs="+", metavar="<slug> | approve <slug> <version> | reject <slug> <version>")
     g.set_defaults(func=cmd_groups)

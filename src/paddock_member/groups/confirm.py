@@ -59,6 +59,8 @@ def _words(raw: str) -> tuple[str | None, str | None]:
     words = redact_words(raw, 0)
     if not words:
         return None, EMPTY_WORDS
+    if inbox_commands.is_placeholder(words):
+        return None, inbox_commands.PLACEHOLDER_WORDS
     if len(words) > WORDS_MAX:
         return None, (f"--said takes up to {WORDS_MAX} characters (now {len(words)}): only the member's sentence "
                       "asking for this, verbatim. Nothing was sent.")

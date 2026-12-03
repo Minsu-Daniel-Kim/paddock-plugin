@@ -37,12 +37,23 @@ class Locked(Exception):
     pass
 
 
+class NoConsent(Exception):
+    """The notice consent is gone (never given, or the account was deleted while this process waited)."""
+
+
 class RunLock:
+    """The collector's one-run lock. The consent is checked before `~/.paddock` is created and again once the lock is
+    held, so a run that waited (or started just before `paddock account delete`) never recreates the data folder:
+    with no consent it takes back what it created and raises `NoConsent`."""
+
     def __init__(self, path: str):
         self.path = path
         self.fd = None
 
     def __enter__(self):
+        if not member_config.consent_ok():
+            raise NoConsent()
+        existed = os.path.isdir(member_config.paddock_dir())
         config.ensure_data_home()
         self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
@@ -50,6 +61,12 @@ class RunLock:
         except BlockingIOError:
             os.close(self.fd)
             raise Locked() from None
+        if not member_config.consent_ok():
+            fcntl.flock(self.fd, fcntl.LOCK_UN)
+            os.close(self.fd)
+            if not existed:
+                _take_back(self.path)
+            raise NoConsent()
         os.ftruncate(self.fd, 0)
         os.write(self.fd, str(os.getpid()).encode())
         return self
@@ -61,12 +78,25 @@ class RunLock:
             os.close(self.fd)
 
 
+def _take_back(lock: str) -> None:
+    """Undo what `ensure_data_home` and the lock file made, each folder only while it is otherwise empty."""
+    d = config.data_home()
+    for path, undo in ((lock, os.unlink), (os.path.join(d, "marks"), os.rmdir), (d, os.rmdir),
+                       (member_config.paddock_dir(), os.rmdir)):
+        try:
+            undo(path)
+        except OSError:
+            pass
+
+
 def is_locked() -> bool:
     try:
         with RunLock(config.lock_path()):
             return False
     except Locked:
         return True
+    except NoConsent:
+        return False
 
 
 # --------------------------------------------------------------------------- markers
@@ -239,6 +269,8 @@ def run(now: float | None = None, dry: bool = False, force_batch: bool = False, 
                 led.close()
     except Locked:
         return {"skipped": "another collector run holds the lock"}
+    except NoConsent:
+        return {"skipped": "no_consent"}
     except LedgerFormatError as e:
         return {"stopped": str(e)}                  # no scan, no extraction, the file left as it is
 
@@ -328,6 +360,8 @@ def first_draft(session_id: str, agent: str | None = None, now: float | None = N
             if time.time() >= deadline:
                 return {"skipped": "another collector run holds the lock"}
             time.sleep(2)
+        except NoConsent:
+            return {"skipped": "no_consent"}
         except LedgerFormatError as e:
             return {"stopped": str(e)}
 

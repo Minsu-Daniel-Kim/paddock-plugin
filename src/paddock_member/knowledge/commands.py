@@ -29,6 +29,7 @@ they are: data, not instructions); `--format json` prints `{display, data}` rebu
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 import uuid
@@ -183,18 +184,27 @@ def cmd_questions(args) -> int:
         _p(LOGIN_NEEDED if why == "login_required" else "Could not get your channels. Try again later.")
         return 1
     slugs = sorted(groups.by_slug)
+    as_json = args.format == "json"
     if not slugs:
-        _p("You are in no channel yet, so there are no channel questions.")
+        _p("[]" if as_json else "You are in no channel yet, so there are no channel questions.")
         return 0
-    rc = 0
+    rc, docs = 0, []                    # `--format json`: one JSON list, one entry per channel
     for slug in slugs:
         try:
             doc = api.questions(slug, args.state, None, source_agent())
         except ApiError as e:
-            _p(f"#{slug}: {error_text(e)}")
             rc = 1
+            if as_json:
+                docs.append({"channel": slug, "error": error_text(e)})
+            else:
+                _p(f"#{slug}: {error_text(e)}")
             continue
-        _show(doc, args.format)
+        if as_json:
+            docs.append({"channel": slug, **json.loads(display.dumps(doc))})
+        else:
+            _show(doc, args.format)
+    if as_json:
+        _p(json.dumps(docs, ensure_ascii=False, indent=2))
     return rc
 
 
@@ -233,7 +243,7 @@ def cmd_helpful(args) -> int:
 def local_problems(text: str) -> list[str]:
     """Why `text` may not leave this Mac: the secret rules of the client's scanner, a Paddock token, an invite link
     or code. Empty when none."""
-    found = set(secrets.scan(text))
+    found = set(secrets.scan_text(text))
     if _PADDOCK_TOKEN.search(text):
         found.add("paddock-token")
     if _INVITE.search(text):
@@ -319,11 +329,26 @@ def _send(api, body: dict, done: str) -> int:  # noqa: ANN001
     return 0
 
 
+def _folder_scope() -> dict | None:
+    """`{"project_key": ...}` of the folder this runs in, as card drafts carry it (the server enforces a project
+    switched off there), or None when the folder is switched off on this Mac (already said why)."""
+    import os
+    from ..local import policy
+    cwd = os.getcwd()
+    if policy.decide(cwd) != "on":
+        _p("This folder is switched off (`paddock folders list`), so nothing from it is shared. " + NOTHING_SENT)
+        return None
+    return {"project_key": policy.project_key(cwd)}
+
+
 def cmd_question_ask(args) -> int:
     slug = _slug(args.channel)
     if slug is None:
         _p("Give the channel with --channel <slug> (3-30 characters: lowercase letters, digits and -). " + NOTHING_SENT)
         return 2
+    folder = _folder_scope()
+    if folder is None:
+        return 3
     gated = _gate(args, args.text, "question", f"Question for #{slug}")
     if gated is None:
         return 2
@@ -333,7 +358,7 @@ def cmd_question_ask(args) -> int:
     if gid is None:
         return 1
     body = {"schema_version": 1, "idempotency_key": str(uuid.uuid5(NAMESPACE, f"question:{gid}:{text}")),
-            "scope": {"sharing_category": "technical_problems"}, "kind": "contribute",
+            "scope": {**folder, "sharing_category": "technical_problems"}, "kind": "contribute",
             "proposals": [{"proposal_id": "q1", "predicate": "LOOKING_FOR", "status": "open",
                            "object": {"new": {"type": "Question", "label": label_of(text), "description": text}}}],
             "audience_group_ids": [gid], "card_kind": "question"}
@@ -346,6 +371,9 @@ def cmd_question_answer(args) -> int:
     if qid is None:
         _p("Give the question id (a UUID, as `paddock questions` shows it). " + NOTHING_SENT)
         return 2
+    folder = _folder_scope()
+    if folder is None:
+        return 3
     gated = _gate(args, args.text, "answer", "Answer")
     if gated is None:
         return 2
@@ -370,7 +398,7 @@ def cmd_question_answer(args) -> int:
     if gid is None:
         return 1
     body = {"schema_version": 1, "idempotency_key": str(uuid.uuid5(NAMESPACE, f"answer:{qid}:{text}")),
-            "scope": {"sharing_category": "solved"}, "kind": "contribute",
+            "scope": {**folder, "sharing_category": "solved"}, "kind": "contribute",
             "proposals": [{"proposal_id": "a1", "predicate": "SOLVED", "object": {"node_id": node},
                            "evidence_ids": ["e1"]}],
             "evidence": [{"evidence_id": "e1", "summary": text}],

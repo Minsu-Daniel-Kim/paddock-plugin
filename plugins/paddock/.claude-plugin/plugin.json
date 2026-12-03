@@ -1,6 +1,6 @@
 {
   "name": "paddock",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Paddock: share cards about your work from your AI agent sessions with your Paddock channels. Hooks never call a model: the session-start and prompt hooks check your Paddock inbox with one short request to the Paddock server (nothing from your sessions is sent), and the other hooks only leave a marker file for the local collector, with no network. Skill: paddock (share on request, review drafts, shared cards, the inbox, channels, settings). With ask before sharing on (the default), nothing is shared until you approve a draft by name.",
   "author": {
     "name": "Paddock"

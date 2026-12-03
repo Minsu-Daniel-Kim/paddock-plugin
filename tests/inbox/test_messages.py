@@ -151,7 +151,7 @@ def test_reply_thread_close_commands(env, server, terminal, monkeypatch, capsys)
     for argv, code in ((["inbox", "reply", cid, f"here: {GH}", "--said", "보내줘"], 2),
                        (["inbox", "reply", "not-a-uuid", "hi", "--said", "보내줘"], 2),
                        (["inbox", "reply", cid, "  ", "--said", "보내줘"], 2),
-                       (["inbox", "reply", cid, "x" * 2001, "--said", "보내줘"], 2)):
+                       (["inbox", "reply", cid, "x" * 4001, "--said", "보내줘"], 2)):
         rc, out = run(capsys, *argv)
         assert rc == code and GH not in out
     assert len(server.message_posts()) == 2

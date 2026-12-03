@@ -43,7 +43,15 @@ Mission 12 (channel-knowledge §11, §15; M12-03 relaxations): group, profile an
 confirmation (none is fine, both is 422); `share-existing` still needs one (400 `confirmation_required`).
 `GET /v1/inbox?peek=true` returns the items without marking them. Channel knowledge routes (`POST /v1/ask`,
 `GET /v1/cards/{id}`, `GET /v1/groups/{slug}/questions`, `GET /v1/questions/{id}`, `POST /v1/questions/{id}/helpful`)
-answer what a test put in `server.knowledge[(method, path without query)] = (status, doc)`, else 404 `not_found`.
+answer what a test put in `server.knowledge[(method, path without query)] = (status, doc)`, else 404 `not_found`;
+so do the channel points and profile routes (`GET /v1/groups/{slug}/points`, `GET /v1/groups/{slug}/profile`,
+`POST /v1/groups/{slug}/profile/{version}/decide`) and, without any login, the public routes
+(`GET /v1/public/channels`, `GET /v1/public/channels/{slug}`; else 404 `channels.not_found`).
+Insight cards and the account (channel-knowledge §9, §10, §15): `POST /v1/insights/{id}/decide` ({decision:
+approve|decline} + a confirmation, required to approve: 400 `confirmation_required`; 422 without `Idempotency-Key`;
+404 `insights.not_found` unless `server.insights[id]` names the caller as the other person; 200 {display, data:
+{state}}) and `DELETE /v1/me` ({handle} + one confirmation: 400 `confirmation_required`, 400 `account.handle_mismatch`
+for another handle; 200 {display, data: {status: deleted}}, after which the member's tokens no longer work).
 `FakeServer(https=True)` serves TLS with a throw-away self-signed certificate (`cafile`, made with `openssl`; the client
 trusts it through `SSL_CERT_FILE`).
 The Paddock server's own test suite checks the real API against the same contract.
@@ -126,6 +134,8 @@ class FakeServer:
         self.lock = threading.Lock()
         self.g = FakeGroups(self)
         self.knowledge: dict[tuple[str, str], tuple[int, dict]] = {}
+        self.insights: dict[str, dict] = {}     # contribution id -> {"counterpart": member, "state": "pending", ...}
+        self.deleted: list[str] = []            # members whose account was deleted
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -173,6 +183,10 @@ class FakeServer:
                 auth = rec["headers"].get("authorization", "")
                 token = auth[7:] if auth.startswith("Bearer ") else None
                 member = server.members.get(token) if token else None
+                plain = urlsplit(self.path).path
+                if plain.startswith("/v1/public/"):                     # no login, whoever asks
+                    hit = server.knowledge.get((method, plain))
+                    return self._send(*hit) if hit else self._error(404, "channels.not_found")
                 if method == "POST" and self.path == "/v1/auth/login/start":
                     return self._login_start(body, member)
                 if method == "POST" and self.path == "/v1/auth/login/poll":
@@ -191,6 +205,10 @@ class FakeServer:
                     return self._profile(method, member, body, rec["headers"])
                 if method == "PUT" and self.path == "/v1/me/card-types":
                     return self._card_types(body, rec["headers"])
+                if method == "DELETE" and self.path == "/v1/me":
+                    return self._delete_me(member, body, rec["headers"])
+                if method == "POST" and re.fullmatch(r"/v1/insights/[0-9a-f-]{36}/decide", plain):
+                    return self._decide_insight(member, plain.split("/")[3], body, rec["headers"])
                 if method == "GET" and self.path == "/v1/me":
                     mine = [{"contribution_id": cid, "sharing_category": "solved", "state": "pending_check",
                              "kind": "contribute", "created_at": "2026-12-02T00:00:00Z", "revisions": [],
@@ -204,9 +222,9 @@ class FakeServer:
                                             "sharing_scope": {"schema": 1, "categories": dict(server.categories),
                                                               "confirm_before_share": False},
                                             "field_added_later": {"ignored": True}})
-                plain = urlsplit(self.path).path
                 if plain == "/v1/ask" or plain.startswith(("/v1/cards/", "/v1/questions/")) or (
-                        plain.startswith("/v1/groups/") and plain.endswith("/questions")):
+                        plain.startswith("/v1/groups/") and plain.endswith(("/questions", "/points", "/profile"))) or \
+                        re.fullmatch(r"/v1/groups/[a-z0-9-]+/profile/[0-9]+/decide", plain):
                     hit = server.knowledge.get((method, plain))
                     if hit is None:
                         return self._error(404, "not_found")
@@ -297,6 +315,42 @@ class FakeServer:
                 return self._send(200, {"display": {"title": "Card types updated", "body": "", "quoted": [],
                                                     "facts": [], "items": [], "actions": []},
                                         "data": {"card_types": now}})
+
+            def _confirmed(self, body) -> bool:
+                words = body.get("member_words") if isinstance(body, dict) else None
+                return (isinstance(body, dict) and body.get("confirmed_in_terminal") is True) or (
+                    isinstance(words, str) and bool(words.strip()))
+
+            def _decide_insight(self, member, iid, body, headers):
+                if not headers.get("idempotency-key"):
+                    return self._lerr(422, "invalid_input", "invalid_input")
+                decision = body.get("decision") if isinstance(body, dict) else None
+                if decision not in ("approve", "decline"):
+                    return self._lerr(422, "invalid_input", "invalid_input")
+                if decision == "approve" and not self._confirmed(body):
+                    return self._lerr(400, "invalid_input", "confirmation_required")
+                row = server.insights.get(iid)
+                if row is None or row.get("counterpart") != member:
+                    return self._lerr(404, "not_found", "insights.not_found")
+                with server.lock:
+                    if row.get("state", "pending") == "pending":
+                        row["state"] = "approved" if decision == "approve" else "declined"
+                        row["words"] = body.get("member_words")
+                return self._send(200, {"display": {"title": f"Card {row['state']}"}, "data": {"state": row["state"]}})
+
+            def _delete_me(self, member, body, headers):
+                if not headers.get("idempotency-key"):
+                    return self._lerr(422, "invalid_input", "invalid_input")
+                if not self._confirmed(body):
+                    return self._lerr(400, "invalid_input", "confirmation_required")
+                if not isinstance(body, dict) or body.get("handle") != server.profile_of(member).get("handle"):
+                    return self._lerr(400, "invalid_input", "account.handle_mismatch")
+                with server.lock:
+                    for tok in [t for t, m in server.members.items() if m == member]:
+                        server.members.pop(tok, None)
+                    server.deleted.append(member)
+                    server.profile_of(member)["handle"] = None
+                return self._send(200, {"display": {"title": "Account deleted"}, "data": {"status": "deleted"}})
 
             def _lerr(self, status, code, message_code, details=None):
                 self._send(status, {"error": {"code": code, "message_code": message_code, "details": details or {}}})

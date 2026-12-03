@@ -3,9 +3,11 @@
 Each subpackage that has `register(subparsers)` adds its own commands (found with pkgutil): `auth` (login, logout,
 whoami, devices), `collector` (hook, run, preview, doctor, settings), `groups` (channels), `outbox` (outbox, contribute,
 me, retract), `inbox` (inbox, inbox respond / reply / thread / close, contact), `install` (setup, uninstall),
-`profile` (profile), `sharing` (folders, card-types), `knowledge` (ask, cards, questions). `paddock hook <agent> <event>`
+`profile` (profile), `sharing` (folders, card-types), `knowledge` (ask, cards, questions), `insights` (insights),
+`account` (account delete). `paddock hook <agent> <event>`
 takes a fast path without argparse (agent hooks: < 1 s, exit 0). Routine channel, profile, inbox, contact and device
-writes need no confirmation. New text going out (card approval, `questions ask|answer`) and the
+writes need no confirmation. New text going out (card approval, `questions ask|answer`, `insights send|approve`),
+`account delete` and the
 writes that widen sharing need the member's own words from the conversation (`--said "..."`) or, where offered, the
 member at their own terminal; without them nothing is sent. That check stops mistakes; it is not a security boundary
 against an agent allowed to run arbitrary code.

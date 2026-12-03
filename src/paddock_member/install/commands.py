@@ -839,7 +839,7 @@ def start_first_draft() -> str | None:
     if found is None or pipeline.find_session(None, found[1], found[0]) is None:
         return None
     agent, sid = found
-    keep = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME")
+    keep = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME")
     try:
         collector_config.ensure_data_home()
         subprocess.Popen([sys.executable, "-I", "-m", "paddock_member", "run", "--first-draft", "--agent", agent,

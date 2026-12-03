@@ -1,6 +1,6 @@
 [project]
 name = "paddock-member"
-version = "0.2.2"
+version = "0.2.3"
 description = "Paddock member client: collector, member CLI, hook installer (macOS)"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

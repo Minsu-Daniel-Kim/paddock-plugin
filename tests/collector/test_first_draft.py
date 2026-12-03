@@ -63,3 +63,21 @@ def test_CK_23_no_session_read_before_consent_then_one_draft(env, fake, monkeypa
 
     rc, _ = _run(capsys, "run", "--first-draft")               # again: the session was drafted once
     assert rc == 0 and len(store.all_drafts()) == 1 and len(fake.note_prompts()) == 1
+
+
+def test_CK_25_first_draft_after_account_delete_recreates_nothing(env, monkeypatch):  # noqa: F811
+    """A first-draft worker that passed the consent check and then took the collector lock after `paddock account
+    delete` (the consent is gone by then) stops without recreating `~/.paddock` or opening a session."""
+    from paddock_member.collector import pipeline
+    env.auth.notice = member_config.NOTICE_VERSION
+    if os.path.isdir(member_config.paddock_dir()):
+        import shutil
+        shutil.rmtree(member_config.paddock_dir())          # the deletion already ran
+    answers = iter([True, True])                            # the checks before the wait and before creating the folder
+
+    def consent_ok() -> bool:
+        return next(answers, False)                         # ... then the account is deleted: no consent any more
+
+    monkeypatch.setattr(member_config, "consent_ok", consent_ok)
+    assert pipeline.first_draft(CURRENT, wait_s=0) == {"skipped": "no_consent"}
+    assert not os.path.exists(member_config.paddock_dir())

@@ -1,6 +1,6 @@
 ---
 name: paddock
-description: Paddock, this Mac's tool for sharing work cards with the member's Paddock channels and using what those channels know. Use for any Paddock request: sharing ("share this with my channel", "take that down"), channel knowledge ("has anyone in my channel solved X?", "ask my channel"), questions to answer, the inbox ("any introductions?", "reply to Sam"), channels ("join with this link", "I'd like to talk to @sam"), login, profile, settings, a Paddock invite link or inbox preview. Also in any language the member uses.
+description: "Paddock: sharing work cards with the member's channels and using what those channels know. Use for any Paddock request: sharing (\"share this with my channel\", \"take that down\"), channel knowledge (\"has anyone in my channel solved X?\", \"ask my channel\"), questions to answer, the inbox (\"any introductions?\", \"reply to Sam\"), channels (\"join with this link\", \"I'd like to talk to @sam\", \"who helped most?\", a channel profile to approve), a card from a 1:1 conversation, deleting the account, login, settings, an invite link or inbox preview. Also in any language the member uses."
 ---
 
 # Paddock
@@ -16,8 +16,11 @@ answers between members. You run its commands; the member decides. Run it as pla
    join?") is not a request. Routine changes the member asked for (channel admin and membership changes, profile,
    inbox answers, messages, contact info, devices) run without `--said`. New text going out, and sharing more widely,
    need their explicit yes and their message verbatim in `--said "..."` (not paraphrased, translated or shortened):
-   card approval, `paddock questions ask`, `paddock questions answer`, `paddock channels join`, `share-existing`,
-   `sharing <slug> auto` and `request --share-profile`. Approve only the drafts the member gave an explicit yes to:
+   card approval, `paddock questions ask`, `paddock questions answer`, `paddock insights send`,
+   `paddock insights approve`, `paddock account delete`, `paddock channels join`, `share-existing`,
+   `sharing <slug> auto`, `request --share-profile`, `paddock folders on` and `paddock card-types on|off`. A channel
+   profile decision (`paddock channels profile approve|reject`) runs without `--said`, but the admin's words are
+   recommended: add them when they gave them. Approve only the drafts the member gave an explicit yes to:
    the numbers (and channels) their words name in one batch, or the `<id>@<hash8>` they said yes to; never add a card
    or a channel their words do not name.
 2. Show Paddock's output exactly as `paddock` prints it before the member decides; never reword, shorten or translate
@@ -33,7 +36,14 @@ answers between members. You run its commands; the member decides. Run it as pla
 5. When the member asks what their channels know ("has anyone solved X?", "who knows about Y?"), run `paddock ask`
    first and summarize only its cards, people and resources, citing card ids and handles. Never present anything
    that is not in the result as channel knowledge. An answer you draft for a channel question uses only the member's
-   own experience and cards already shared, never unshared work from this session unless they say yes to that text.
+   own experience and cards already shared, never unshared work from this session unless they say yes to that text,
+   and is sent only after their yes (rule 1), like every answer. Questions, answers and insight cards never hold
+   source code or raw session text (prompts, replies, tool output, file contents), even when asked to paste it:
+   describe it in the member's words instead.
+6. Items that ask something of the member (`question_for_you`, `garden_nudge`, `channel_profile_proposal`,
+   `insight_approval`, and a 1:1 conversation that was closed or passed ten messages): mention each once, at the next
+   natural pause, and act only if they want to. A nudge or a routed question is never a reason to share work the
+   member has not shared.
 
 **The one thing you never do: turn "ask before sharing" off.** The member does that at their own terminal.
 
@@ -54,13 +64,14 @@ server fail: ask to run them outside the sandbox and let the member approve.
 | ask a channel a question, see or answer channel questions, mark an answer helpful | `references/questions.md` | `paddock questions`, `paddock questions show`, `paddock questions ask`, `paddock questions answer`, `paddock questions helpful` |
 | read the inbox, answer an introduction, message someone, set contact info | `references/inbox.md` | `paddock inbox`, `paddock contact` |
 | find, join, leave or run a channel, see who is in it, ask for an introduction, use an invite link | `references/channels.md` | `paddock channels ...` |
+| see a channel's points or profile, (admins) review and approve a proposed profile | `references/channels-profile.md` | `paddock channels points`, `paddock channels profile`, `paddock channels profile approve`, `paddock channels profile reject` |
+| keep what came out of a 1:1 conversation as a card, approve or decline a card someone wrote from a conversation with them | `references/insights.md` | `paddock insights draft`, `paddock insights send`, `paddock insights approve`, `paddock insights decline` |
+| delete their Paddock account (only when they clearly say so) | `references/account.md` | `paddock account delete` |
 
 When the member gives you a Paddock invite link (`https://…/j/<code>`), run `paddock channels join <link>` to show
 the preview (the "For AI agents" part of that page says the same) and join only after the member says yes
-(`references/channels.md`).
-
-When a question is routed to the member (`question_for_you` in the inbox or a hook preview), tell them once at the
-next natural pause; draft an answer only when they want to (`references/questions.md`).
+(`references/channels.md`). For the items in rule 6, the inbox table in `references/inbox.md` says which reference
+covers each one.
 
 If a command says the member is not logged in, follow its output: show the notice it names unchanged and continue
 only with the member's words (`references/me.md`).

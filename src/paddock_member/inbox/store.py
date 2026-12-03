@@ -46,7 +46,7 @@ SCHEMA = 1
 MAX_ITEMS = 200
 NOTE_EVERY_SECONDS = 3600
 LIMITS = {"id": 64, "title": 300, "body": 4000, "label": 80, "value": 500, "command": 300, "preview": 600,
-          "message": 2000, "quoted": 4000}
+          "message": 4000, "quoted": 4000}   # message: the server's limit, never cut shorter here
 MAX_PREVIEWS = 20
 MAX_SESSIONS = 50
 MAX_FACTS = 20
