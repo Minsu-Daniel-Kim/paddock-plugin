@@ -1,20 +1,41 @@
-# Usage switches (`paddock settings`)
+# Switches, folders, card types and setup (`paddock settings`, `folders`, `card-types`, `setup`)
 
-Two switches and one inbox setting, stored in one local file (~/.nitro/paddock/config.json):
-- `auto_collect` (default on): Paddock reads finished AI agent sessions on this Mac and drafts contributions.
-- `ask_before_send` (default on): every draft waits until the member approves it by name.
-- `inbox_preview` (default `full`): what agent sessions get from the Paddock inbox when they start and on the
-  member's messages: `full` the count and a quoted preview of each new item, `count` only "Paddock inbox: N new",
-  `off` nothing (and no request to the server). For "인박스 미리보기 꺼줘", "소개 내용은 넣지 말고 개수만",
-  "stop showing inbox previews": run `paddock settings set inbox_preview <full|count|off>`.
-Sharing on request (`contribute.md`) works whatever the switches say, and also waits for the member's approval.
+## Switches (`paddock settings`)
 
-1. Map what the member said to one switch and a value. If it is ambiguous, ask one short question.
-2. Run `paddock settings set <auto_collect|ask_before_send> <on|off>` (or
-   `paddock settings set inbox_preview <full|count|off>`)
-   (or `paddock settings show` to show the current values).
-3. Turning `ask_before_send` OFF is something only the member does, at their own terminal: do not try it. Tell them to
-   run `paddock settings set ask_before_send off` in a terminal themselves (it asks them to type "끄기"), or to use
-   Claude Code `/config`.
-4. Confirm in one line what is now on and off, in the member's language, for example
-   "자동 수집은 켜져 있고, 올리기 전에 먼저 물어볼게요." / "Automatic collection stays on; I'll ask before anything is shared."
+Stored on this Mac in `~/.paddock/config.json`; `paddock settings show` prints them. Confirm changes in one line.
+- `auto_collect` (on): drafts cards from finished sessions. `paddock settings set auto_collect on|off`.
+- `ask_before_send` (on): every draft waits for the member's yes. Never turn it off (SKILL.md); if the member wants
+  it off, tell them to run `paddock settings set ask_before_send off` at their own terminal, or use Claude Code
+  `/config`.
+- `inbox_preview` (full): what agent sessions get from the inbox: `full`, `count` (only "N new") or `off` (no
+  request). `paddock settings set inbox_preview full|count|off`.
+
+## Folders (`paddock folders`)
+
+- `paddock folders list` shows the folders that are off. `paddock folders off <path>` stops reading that folder and
+  everything below it: run it at once, it only narrows what is read.
+- `paddock folders on <path> --said "..."` reads it again; it widens what is read, so only on the member's words.
+
+## Card types (`paddock card-types`)
+
+Types: `projects`, `open-problems`, `solved`, `interests`, `resources`, `availability`; a type that is off is never
+shared. `paddock card-types` (or `list`) shows which are on. `paddock card-types off <type> --said "..."` and
+`paddock card-types on <type> --said "..."` change the member's settings on the server: only on their words.
+
+## Setting Paddock up again (`paddock setup`)
+
+For a new agent on this Mac, a repair, or after a sign-out. The member only agrees in their own words.
+
+1. Run `paddock setup --plan` (add `--off-folder <path>` for folders the member named) and show the output unchanged.
+   Before a login it is one question with the data-notice summary; show `paddock login --show-notice --full` if they
+   ask for the full notice.
+2. After their yes, run the apply command printed at the end with their reply, verbatim, on standard input in place
+   of the bracketed line (heredoc and end marker exactly as printed), adding `--off-folder <path>` for any folder they
+   named in the reply.
+3. If it prints a sign-in code, tell the member and run `paddock setup --continue` until it finishes.
+4. If it shows changed lines instead of applying, show only those, ask again and run the command it prints. If it
+   stops with one line about another `paddock` plugin, a marketplace or the collector ledger, show that line and run
+   the command it names only on the member's words. If an install command failed, setup restored what it changed:
+   show the output.
+5. Never use `paddock setup --apply` (it is for the member's own terminal). A new Claude Code plugin loads in a new
+   session or after `/reload-plugins`; a new Codex hook runs after the member trusts it with `/hooks`.

@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sqlite3
+import time
+import urllib.parse
 from contextlib import contextmanager
 
 from . import config
@@ -48,38 +51,46 @@ TABLES = {
 }
 
 
-def _columns(db, table: str) -> list[str]:
-    return [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
+class LedgerFormatError(Exception):
+    """The ledger file was written in a format this build does not read. It is never changed or removed here."""
 
 
-def _migrate_v1(db) -> None:
-    """Ledgers written by v0.1.0-v0.1.2 (no user_version) -> schema 2, in place and in one transaction.
+def format_stop(path: str) -> str:
+    """The one line a command shows instead of reading a ledger in another format: what the file is, that nothing was
+    changed, and how to set it aside (a rename with a time stamp; never a deletion). Paths go through the output
+    masker."""
+    from ..install.setup_hooks import mask
+    aside = f"{path}.aside-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
+    return mask(f"collector: {path} is not in the format this version reads (which sessions were read how far, and "
+                "notes waiting to become draft cards), so collection stopped. Nothing was changed: there is no code "
+                "that converts it. When the member agrees, move it aside with "
+                f"`mv {shlex.quote(path)} {shlex.quote(aside)}` and check with `paddock doctor`; the next collection "
+                "reads only sessions from then on.")
 
-    Version 1 carried columns of an earlier experiment build: an `arm` label on tasks, notes, outbox and batches,
-    token and cost totals per runner (table `arms`, now `runners`), launcher labels, per-run statistics (table
-    `runs`) and a settle-to-draft latency. Every table is rebuilt with the columns it keeps; the rows carry over,
-    so session cursors, queued tasks, unbatched notes, the duplicate check, backoff and daily caps all continue.
-    v0.1.x only ever wrote the arm 'native'; rows of any other arm (an earlier test build) are not carried over,
-    as v0.1.x never batched them either."""
-    have = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if "arms" in have and "runners" not in have:
-        db.execute("ALTER TABLE arms RENAME TO runners")
-        have = (have - {"arms"}) | {"runners"}
-    for name, ddl in TABLES.items():
-        if name not in have:
-            continue
-        old = _columns(db, name)
-        db.execute(f"ALTER TABLE {name} RENAME TO {name}_v1")
-        db.execute(ddl)
-        keep = [c for c in _columns(db, name) if c in old]
-        where = " WHERE arm IS NULL OR arm='native'" if "arm" in old else ""
-        cols = ", ".join(keep)
-        db.execute(f"INSERT OR IGNORE INTO {name} ({cols}) SELECT {cols} FROM {name}_v1{where}")
-        db.execute(f"DROP TABLE {name}_v1")
-    db.execute("DROP TABLE IF EXISTS runs")
-    db.execute("DROP TABLE IF EXISTS arms")
-    db.execute("UPDATE OR IGNORE meta SET k='last_batch' WHERE k='last_batch_native'")
-    db.execute("DELETE FROM meta WHERE k LIKE 'last_batch_%' AND k != 'last_batch'")
+
+def check_format(path: str | None = None) -> str | None:
+    """None when the ledger at `path` is missing, empty or this build's own (schema version and every table);
+    otherwise the one-line stop (`format_stop`). Opened read-only: nothing is created, changed or locked for long."""
+    path = path or config.ledger_path()
+    try:
+        if os.path.getsize(path) == 0:
+            return None
+    except OSError:
+        return None
+    try:
+        db = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True, timeout=30)
+        try:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        finally:
+            db.close()
+    except sqlite3.Error:                                   # not a SQLite file at all
+        return format_stop(path)
+    if version == 0 and not tables:
+        return None                                         # an empty database: created on first use
+    if version != SCHEMA_VERSION or not set(TABLES) <= tables:
+        return format_stop(path)
+    return None
 
 
 class Ledger:
@@ -88,18 +99,30 @@ class Ledger:
         if self.path != ":memory:":
             config.ensure_data_home()
             new = not os.path.exists(self.path)
+            stop = check_format(self.path)                  # read-only, before anything opens it for writing
+            if stop:
+                raise LedgerFormatError(stop)
         else:
             new = False
         self.db = sqlite3.connect(self.path, isolation_level=None, timeout=30)
         self.db.row_factory = sqlite3.Row
-        if self._version() < SCHEMA_VERSION:
-            with self.tx() as db:
-                if self._version() < SCHEMA_VERSION:          # checked again: another process may have done it
-                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'").fetchone():
-                        _migrate_v1(db)
-                    for ddl in TABLES.values():
-                        db.execute(ddl)
-                    db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        try:
+            if self._version() != SCHEMA_VERSION:
+                with self.tx() as db:
+                    version = self._version()               # checked again: another process may have created it
+                    if version != SCHEMA_VERSION:
+                        has_tables = db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone()
+                        if version != 0 or has_tables:      # a ledger in another format: stop, change nothing
+                            raise LedgerFormatError(format_stop(self.path))
+                        for ddl in TABLES.values():
+                            db.execute(ddl)
+                        db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        except sqlite3.DatabaseError:
+            self.db.close()
+            raise LedgerFormatError(format_stop(self.path)) from None
+        except BaseException:
+            self.db.close()
+            raise
         if new:
             os.chmod(self.path, 0o600)
 

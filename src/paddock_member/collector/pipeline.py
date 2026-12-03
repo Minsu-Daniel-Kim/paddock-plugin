@@ -1,7 +1,7 @@
 """One collector run: consent -> lock -> markers -> inbox count -> discover -> settle -> folder policy -> parse ->
 chunk -> extract -> batch -> outbox -> send approved drafts.
 The inbox count is `GET /v1/inbox/summary` (no side effect on the server) saved to
-~/.nitro/paddock/inbox_summary.json with the previews, at most every 5 minutes, as one more source for the local copy
+~/.paddock/inbox_summary.json with the previews, at most every 5 minutes, as one more source for the local copy
 the hooks fall back to (they ask the same route themselves). The run never fetches the items themselves.
 
 Nothing at all happens before the member accepted this build's notice, or when auto_collect is off. Only one run
@@ -25,7 +25,7 @@ from ..local import secrets as redact
 from . import batch, config, digest, extract, prompts, switches
 from .adapters import ADAPTERS, NATIVE_RUNNER
 from .adapters.base import Parsed
-from .ledger import Ledger
+from .ledger import Ledger, LedgerFormatError
 
 TERMINAL = ("processed", "baseline", "policy_off", "policy_unknown", "multi_project", "job_covered", "empty", "self")
 # Fixed salt of the collector's draft idempotency keys and batch ids. Kept exactly as earlier builds used it, so a
@@ -239,6 +239,8 @@ def run(now: float | None = None, dry: bool = False, force_batch: bool = False, 
                 led.close()
     except Locked:
         return {"skipped": "another collector run holds the lock"}
+    except LedgerFormatError as e:
+        return {"stopped": str(e)}                  # no scan, no extraction, the file left as it is
 
 
 def _run(led: Ledger, now: float | None, dry: bool, force_batch: bool, api=None,

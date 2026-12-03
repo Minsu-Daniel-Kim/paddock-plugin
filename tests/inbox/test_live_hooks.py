@@ -358,7 +358,7 @@ def test_inbox_preview_setting_full_count_off(env, server, capsys):
     assert switches.session_start_message(0) is None
 
     assert cli.main(["settings", "set", "inbox_preview", "loud"]) == 2
-    assert cli.main(["doctor"]) == 0
+    assert cli.main(["doctor", "--verbose"]) == 0
     assert "inbox_preview): off" in capsys.readouterr().out
     assert cli.main(["settings", "set", "inbox_preview", "full"]) == 0
     assert json.loads(_settings_show(capsys))["inbox_preview"] == "full"
@@ -421,13 +421,20 @@ def test_setup_installs_and_removes_new_hook_events(env, monkeypatch, capsys):
     os.makedirs(os.path.join(h, ".gemini", "config"))
     bindir = os.path.join(env.tmp, "bin")
     os.makedirs(bindir)
-    for name, body in (("claude", "exit 0"), ("gemini", "exit 0"), ("paddock", 'echo "paddock-member 0.1.0"')):
+    for name, body in (("claude", "exit 0"), ("gemini", "exit 0")):
         p = os.path.join(bindir, name)
         with open(p, "w") as f:
             f.write(f"#!/bin/sh\n{body}\n")
         os.chmod(p, 0o755)
+    # M11-19: setup runs no candidate program; `--bin` must be this install's own executable (here linked, as uv links
+    # ~/.local/bin/paddock), and `--apply` is refused inside an agent's shell, so the test runs as the member's terminal.
+    os.symlink(os.path.join(os.path.dirname(sys.executable), "paddock"), os.path.join(bindir, "paddock"))
+    for k in ("CLAUDECODE", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID", "GEMINI_CLI"):
+        monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("PATH", bindir + os.pathsep + os.environ["PATH"])
     pb = os.path.join(bindir, "paddock")
+    from paddock_member.install import commands as install_commands
+    monkeypatch.setattr(install_commands, "_at_terminal", lambda: True)    # the member's own terminal
     assert cli.main(["setup", "--apply", "--bin", pb]) == 0
     out = capsys.readouterr().out
     assert "trust the three paddock hooks" in out
@@ -447,6 +454,8 @@ def test_setup_installs_and_removes_new_hook_events(env, monkeypatch, capsys):
     assert status["codex"] == ["SessionStart", "Stop", "UserPromptSubmit"]
     assert status["antigravity"] == ["PreInvocation", "SessionStart", "Stop"]
     assert cli.main(["doctor"]) == 0
+    assert "Hooks: codex on" in capsys.readouterr().out
+    assert cli.main(["doctor", "--verbose"]) == 0
     assert "codex hook" in capsys.readouterr().out
 
     assert cli.main(["uninstall", "--apply"]) == 0

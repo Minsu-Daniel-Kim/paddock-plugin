@@ -7,8 +7,6 @@ Apache-2.0.
 Stated exceptions, left unchanged on purpose:
 - the approved data notice v1 named "Nitro Paddock 담당자" (security-data §12.6); notice v2 (security-data §13.5, M11-06,
   auth/notice.py) says "Paddock 담당자", so the notice no longer needs the exception (checked below);
-- the local data folder `~/.nitro/` (moving it needs a data migration, next version): the path is removed before the
-  scan;
 - the Acknowledgements section of README.md (Daniel 2026-12-02: the one place that names the first pilot community).
 
 M4-26 (Daniel 2026-12-02): the public documents are English only (README.ko.md is gone, no language link), use no
@@ -36,7 +34,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugins" / "paddock"
 SKILL = PLUGIN / "skills" / "paddock"
 
-NITRO_PATH = re.compile(r"~/\.nitro\b")                       # the local folder, kept until the data migration
 FORBIDDEN = re.compile(r"nitro|coding[ -](?:agent|session)|코딩 (?:에이전트|세션)", re.I)
 ACKNOWLEDGEMENTS = re.compile(r"^## Acknowledgements\n.*", re.M | re.S)   # the last section
 PUBLIC_DOCS = ("README.md", "VISION.md")
@@ -93,16 +90,18 @@ def member_facing_texts(tmp_path, monkeypatch) -> dict[str, str]:
 
 def test_no_nitro_in_member_facing_texts(tmp_path, monkeypatch):
     texts = member_facing_texts(tmp_path, monkeypatch)
-    found = {where: sorted({m.group(0) for m in FORBIDDEN.finditer(NITRO_PATH.sub("~/<data>", text))})
+    found = {where: sorted({m.group(0) for m in FORBIDDEN.finditer(text)})
              for where, text in texts.items()}
     assert {k: v for k, v in found.items() if v} == {}
     assert prompts.PROMPT_VERSION == "card-v3"                # the prompt wording changed, so its version did
     front = texts["plugins/paddock/skills/paddock/SKILL.md"].split("---")[1]
-    assert "share this with my community" in front            # the English trigger example that used to name Nitro
-    # The stated exceptions are still there, unchanged (approved wording; the folder moves with a data migration).
-    assert "Paddock 담당자" in notice.NOTICE_TEXT and "nitro" not in notice.NOTICE_TEXT.lower()
-    assert notice.NOTICE_VERSION == 2
-    assert member_config.nitro_dir().endswith("/.nitro")
+    assert "share this with my channel" in front              # the English trigger example that used to name Nitro
+    # Notice v3 names no community: questions go to the public repository's issues. The data folder is `~/.paddock`
+    # since ADR-023 Q-ADR023-3 (M11-22), so the folder path is no longer an exception.
+    full = notice.NOTICE_SUMMARY + notice.NOTICE_FULL
+    assert "github.com/Minsu-Daniel-Kim/paddock-plugin/issues" in full and "nitro" not in full.lower()
+    assert notice.NOTICE_VERSION == 3
+    assert member_config.paddock_dir().endswith("/.paddock") and not hasattr(member_config, "nitro_dir")
 
 
 def test_license_apache_2():
@@ -138,7 +137,7 @@ def test_public_docs_english_only_without_regional_examples():
     for name in names:
         assert f"docs/images/{name}" in readme
     assert "docs/images/hero.jpg" in readme
-    assert "Some command output is not in English yet." in readme      # the honest notice replaces the Korean one
+    assert not re.search(r"[\uac00-\ud7af]", readme) and "not in English yet" not in readme  # all output is English now
 
 
 # ----------------------------------------------------------------------------- what the manifests say the hooks do
@@ -194,7 +193,7 @@ def test_manifests_match_hook_behaviour(env, server):
         if events - asking:
             assert re.search(r"\bmarkers?\b", flat), where
         if "until you approve" in flat:
-            assert re.search(r"ask_before_send on \(the default\)", flat), where
+            assert re.search(r"(?:ask_before_send|ask before sharing) on \(the default\)", flat), where
     assert member_config.DEFAULTS["ask_before_send"] is True
     assert plugin["userConfig"]["ask_before_send"]["default"] is True
     assert gemini_extension <= asking                           # the extension's own hooks are both inbox checks
@@ -214,3 +213,57 @@ def test_manifests_match_hook_behaviour(env, server):
             else:
                 assert res["network"] == [] and res["token_reads"] == 0, (agent, event)
                 assert after == before + 1, (agent, event)       # a marker for the local collector
+
+
+# ----------------------------------------------------------------------------- one language, one set of terms
+
+# Words the member vocabulary replaced (the member screen review of 2026-12-03, its term table). Command and API names
+# (`paddock contact`, `/v1/contributions`, `contribution_id` fields) are not member text and are left out by the
+# lookarounds.
+OLD_TERMS = re.compile(r"(?<![/_`.\w-])(?:[Cc]ontributions?|[Cc]ontext cards?|[Cc]ontact (?:line|text)|one-line bio|"
+                       r"[Gg]roup intro|paddock groups|community operator|Paddock contact|[Oo]pportunit(?:y|ies))"
+                       r"(?![\w/_-])")
+HANGUL = re.compile(r"[가-힯]")
+# Card content may be Korean: the card labels the extraction prompt gives a model and the script check of a draft.
+CARD_CONTENT_FILES = {"prompts.py", "batch.py"}
+
+
+def _help_texts(parser, name="paddock"):
+    yield name, parser.format_help()
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for sub, p in action.choices.items():
+                yield from _help_texts(p, f"{name} {sub}")
+
+
+def _string_literals(path: pathlib.Path):
+    import ast
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            yield node.value
+
+
+def test_MBR_13_member_screens_one_language_and_member_terms():
+    """M11-20 (scope 2, 3): what the member or their agent reads uses the member terms only (no "contribution",
+    "context card", "contact line", "group intro", `paddock groups` ...) and one language: no Korean in any CLI help,
+    any string the client can print, the member documents, or (in the monorepo) the server's member-facing query
+    texts and invite page."""
+    found = []
+    for where, text in _help_texts(cli.build_parser()):
+        found += [(where, m.group(0)) for m in OLD_TERMS.finditer(text)]
+        found += [(where, "Korean")] if HANGUL.search(text) else []
+    docs = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "VISION.md", *SKILL.rglob("*.md")]
+    for f in docs:
+        # The approved data notice is kept word for word (it counts "contributions" in a channel).
+        text = f.read_text(encoding="utf-8").replace(notice.NOTICE_SUMMARY, "").replace(notice.NOTICE_FULL, "")
+        found += [(f.name, m.group(0)) for m in OLD_TERMS.finditer(text)]
+        found += [(f.name, "Korean")] if HANGUL.search(text) else []
+    sources = [f for f in (ROOT / "src" / "paddock_member").rglob("*.py") if f.name not in CARD_CONTENT_FILES]
+    server = ROOT.parents[1] / "paddock"
+    if server.is_dir():
+        sources += [server / "application" / "queries" / n for n in
+                    ("inbox.py", "groups.py", "group_views.py", "identity.py", "me.py", "card_types.py")]
+        sources += [server / "interfaces" / "api" / "routes" / "invite_page.py"]
+    for f in sources:
+        found += [(f.name, s[:40]) for s in _string_literals(f) if HANGUL.search(s)]
+    assert found == []

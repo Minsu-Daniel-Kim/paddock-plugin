@@ -1,7 +1,7 @@
-"""GRP_22 and MBR_10: which groups a draft goes to is part of what the member approves.
+"""GRP_22 and MBR_10: which channels (server groups) a draft card goes to is part of what the member approves.
 
 `outbox list` (and `paddock contribute`) shows the default audience (the member's `auto` groups) and the
-`<id>@<hash8>` for exactly that audience; `outbox show <id> --groups a` shows the reference for another audience; `outbox approve <ref> --groups a`
+`<id>@<hash8>` for exactly that audience; `outbox show <id> --channels a` shows the reference for another audience; `outbox approve <ref> --channels a`
 sends `audience_group_ids` for that audience only. A reference made for one audience does not approve another, an
 approval whose audience changed is void, and when the member left a group before the draft was sent the server's
 `invalid_audience` quarantines the draft for a new approval."""
@@ -14,7 +14,7 @@ import pytest
 
 from fixtures.server import MEMBER_A, MEMBER_B, server  # noqa: F401
 from fixtures.sessions import env, fake, queue_request  # noqa: F401
-from paddock_member import cli
+from paddock_member import cli, wording
 from paddock_member.outbox import send, store
 
 
@@ -38,7 +38,7 @@ def _ref(out: str, draft_id: str) -> str:
 
 
 def test_GRP_22_narrow_audience_flow(groups, monkeypatch, capsys):
-    """GRP-22 (S13): list -> show --groups alpha -> approve --groups alpha sends to alpha only; the default reference
+    """GRP-22 (S13): list -> show --channels alpha -> approve --channels alpha sends to alpha only; the default reference
     and the old hash do not approve the narrowed audience; leaving alpha before sending quarantines the draft."""
     ref0 = queue_request(monkeypatch, label="Exactly-once webhook handling")
     did = ref0.split("@")[0]
@@ -48,31 +48,34 @@ def test_GRP_22_narrow_audience_flow(groups, monkeypatch, capsys):
     default_ref = _ref(out, did)
     d = store.load(did)
     assert default_ref == store.ref(d, _ids(groups, "alpha", "beta")) == ref0
-    assert "공유 대상: @alpha, @beta (기본: 공유 설정이 auto인 내 그룹)" in out
-    assert "매번 묻는 그룹(ask): @gamma" in out and "@delta" not in out
+    assert "Shared with: @alpha, @beta (default: your channels that share new cards automatically)" in out
+    assert "Ask each time: @gamma" in out and "@delta" not in out
+    assert out.splitlines()[0] == wording.outbox_header(1) == ("1 draft waiting. Nothing is shared until the member "
+                                                               "approves one by name.")
+    assert wording.NO_CHANNEL_CARD not in out
 
-    assert cli.main(["outbox", "show", did, "--groups", "alpha"]) == 0
+    assert cli.main(["outbox", "show", did, "--channels", "alpha"]) == 0
     out = capsys.readouterr().out
     narrow = _ref(out, did)
     assert narrow == store.ref(d, _ids(groups, "alpha")) and narrow != default_ref
-    assert "공유 대상: @alpha\n" in out and f"`paddock outbox approve {narrow} --groups alpha`" in out
+    assert "Shared with: @alpha\n" in out and f"`paddock outbox approve {narrow} --channels alpha`" in out
 
     for old in (store.ref(d), default_ref):                          # another audience's hash: refused, nothing sent
-        assert cli.main(["outbox", "approve", old, "--groups", "alpha"]) == 1
-        assert "이 그룹 대상의 hash가 아니에요" in capsys.readouterr().out
-    assert cli.main(["outbox", "approve", narrow, "--groups", "beta"]) == 1
-    assert cli.main(["outbox", "approve", narrow, "--groups", "nope"]) == 1
-    assert "지금 내 그룹이 아닌 것" in capsys.readouterr().out
+        assert cli.main(["outbox", "approve", old, "--channels", "alpha"]) == 1
+        assert "not the hash for these channels" in capsys.readouterr().out
+    assert cli.main(["outbox", "approve", narrow, "--channels", "beta"]) == 1
+    assert cli.main(["outbox", "approve", narrow, "--channels", "nope"]) == 1
+    assert "not a channel of yours" in capsys.readouterr().out
     assert groups.contribution_posts() == []
 
-    assert cli.main(["outbox", "approve", narrow, "--groups", "alpha"]) == 0
+    assert cli.main(["outbox", "approve", narrow, "--channels", "alpha"]) == 0
     posts = groups.contribution_posts()
     assert len(posts) == 1 and posts[0]["body"]["audience_group_ids"] == _ids(groups, "alpha")
     assert {k: v for k, v in posts[0]["body"].items() if k != "audience_group_ids"} == d["contribute_context"]
     d = store.load(did)
     assert d["state"] == "sent" and d["approval"]["audience_slugs"] == ["alpha"]
     assert cli.main(["me"]) == 0
-    assert "공유 대상: @alpha" in capsys.readouterr().out
+    assert "shared with: @alpha" in capsys.readouterr().out
 
     # approved for alpha, then the member leaves alpha before it goes out: quarantined, asked again
     ref2 = queue_request(monkeypatch, label="Second synthetic question")
@@ -89,7 +92,7 @@ def test_GRP_22_narrow_audience_flow(groups, monkeypatch, capsys):
     capsys.readouterr()
     assert cli.main(["outbox", "list"]) == 0
     out = capsys.readouterr().out
-    assert "다시 승인 필요" in out and "공유 대상: @beta (기본" in out
+    assert "needs a new approval" in out and "Shared with: @beta (default" in out
     assert cli.main(["outbox", "approve", _ref(out, did2)]) == 0
     assert groups.contribution_posts()[-1]["body"]["audience_group_ids"] == _ids(groups, "beta")
 
@@ -97,7 +100,7 @@ def test_GRP_22_narrow_audience_flow(groups, monkeypatch, capsys):
 def test_MBR_10_audience_in_approval_hash(groups, monkeypatch, capsys):
     """MBR-10 widened to the audience: the hash covers the content and the sorted group IDs; changing the audience of
     an approval voids it at send time like changing the content; the content-only reference (what earlier versions
-    approved) approves nothing; no group, `--groups none`, sends `[]`."""
+    approved) approves nothing; no channel, `--channels none`, sends `[]`."""
     ref = queue_request(monkeypatch)
     did = ref.split("@")[0]
     d = store.load(did)
@@ -124,10 +127,10 @@ def test_MBR_10_audience_in_approval_hash(groups, monkeypatch, capsys):
 
     ref3 = queue_request(monkeypatch, label="Only for me")
     d3 = store.load(ref3.split("@")[0])
-    assert cli.main(["outbox", "show", d3["draft_id"], "--groups", "none"]) == 0
+    assert cli.main(["outbox", "show", d3["draft_id"], "--channels", "none"]) == 0
     out = capsys.readouterr().out
-    assert "공유 대상: 어느 그룹에도 없음 (나만 봄)" in out
-    assert cli.main(["outbox", "approve", store.ref(d3, []), "--groups", "none"]) == 0
+    assert "Shared with: no channel (only you see it)" in out
+    assert cli.main(["outbox", "approve", store.ref(d3, []), "--channels", "none"]) == 0
     assert groups.contribution_posts()[-1]["body"]["audience_group_ids"] == []
 
 
@@ -143,9 +146,9 @@ def test_GRP_22_no_group_ids_no_approval(groups, monkeypatch, capsys):
     assert cli.main(["outbox", "list", "--format", "json"]) == 0
     view = json.loads(capsys.readouterr().out)[0]
     assert view["ref"] is None and view["audience"]["unknown"] is True and view["audience"]["ask_groups"] == ["gamma"]
-    assert cli.main(["outbox", "show", did, "--groups", "alpha"]) == 1
-    assert "서버가 그룹 ID를 주지 않아" in capsys.readouterr().out
-    assert cli.main(["outbox", "approve", ref, "--groups", "alpha"]) == 1
+    assert cli.main(["outbox", "show", did, "--channels", "alpha"]) == 1
+    assert "the server gave no channel IDs" in capsys.readouterr().out
+    assert cli.main(["outbox", "approve", ref, "--channels", "alpha"]) == 1
     assert cli.main(["outbox", "approve", ref]) == 1
     assert cli.main(["outbox", "approve", store.ref(store.load(did))]) == 1
     assert groups.contribution_posts() == []
@@ -160,4 +163,4 @@ def test_GRP_22_list_offline_shows_no_reference(env, server, monkeypatch, capsys
     capsys.readouterr()
     assert cli.main(["outbox", "list"]) == 0
     out = capsys.readouterr().out
-    assert ref not in out and f"## {ref.split('@')[0]}" in out and "지금은 승인할 수 없어요" in out
+    assert ref not in out and f"## {ref.split('@')[0]}" in out and "cannot be approved now" in out

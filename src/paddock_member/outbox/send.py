@@ -13,7 +13,7 @@ Right before each request, in this order (content and folder checks, then the bi
      (else dropped `sharing_category_off`).
 Then `POST /v1/contributions` with the draft's deterministic `idempotency_key` and `audience_group_ids`. Every
 approval by the member names its groups (the default ones, the member's `auto` groups, are resolved when approving);
-an approval by the member without groups (made by an earlier version) is quarantined as `audience_unbound` for a new
+an approval by the member without groups is never sent: it is quarantined as `approval_without_audience` for a new
 approval, and only an automatic approval (asking turned off) leaves the groups to the server's default. The audience is
 part of the approval (`store.audience_hash`: the hash covers the content and the sorted group IDs, so in step 1 a
 changed audience voids the approval too). When the server answers `contribution.invalid_audience` (the member left one
@@ -133,8 +133,8 @@ def send_due(api: Api | None = None, only: set[str] | None = None, now: float | 
                 store.save(d)
                 stats["blocked"] += 1
                 continue
-            if audience is None and approval.get("by") != "auto":     # approved by an earlier version, no groups
-                _quarantine(d, "maybe_sent" if d["state"] == "sending" else "audience_unbound")
+            if audience is None and approval.get("by") != "auto":     # the member's approval names no groups
+                _quarantine(d, "maybe_sent" if d["state"] == "sending" else "approval_without_audience")
                 stats["quarantined"] += 1
                 continue
             if approval.get("api_origin") != api.origin or approval.get("token_fp") != token_fp:

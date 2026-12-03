@@ -31,7 +31,7 @@ def onoff(v: bool) -> str:
 
 def set_through(entry, auto, ask, monkeypatch):
     if entry == "command":
-        monkeypatch.setattr(commands, "tty_confirm", lambda *a: True)     # the member typed "끄기" at a terminal
+        monkeypatch.setattr(commands, "tty_confirm", lambda *a: True)     # the member typed "off" at a terminal
         assert cli.main(["settings", "set", "auto_collect", onoff(auto)]) == 0
         assert cli.main(["settings", "set", "ask_before_send", onoff(ask)]) == 0
     elif entry == "userconfig":                                           # Claude Code /config
@@ -118,10 +118,13 @@ def test_command_entry(env, capsys):
     s = switches.load()
     assert s["auto_collect"] is False and s["updated_by"] == "command"
     assert cli.main(["settings", "set", "auto_collect", "maybe"]) == 2
-    # Skills of v0.1.2 and earlier add `--by natural_language`: still accepted, recorded as the command.
-    assert cli.main(["settings", "set", "auto_collect", "on", "--by", "natural_language"]) == 0
+    assert cli.main(["settings", "set", "auto_collect", "on"]) == 0
     s = switches.load()
     assert s["auto_collect"] is True and s["updated_by"] == "command"
+    # The removed `--by` option (ADR-023 [023.2]) is an error now, and nothing changes.
+    with pytest.raises(SystemExit):
+        cli.main(["settings", "set", "auto_collect", "off", "--by", "x"])
+    assert switches.load()["auto_collect"] is True
 
 
 def test_claude_userconfig_applies_only_when_changed(env, monkeypatch):
@@ -255,13 +258,13 @@ def test_hook_is_a_no_op_inside_extraction_runs(env):
 
 @pytest.mark.slow
 def test_hook_returns_0_even_if_data_dir_is_unwritable(env):
-    os.makedirs(os.path.join(env.home, ".nitro"), exist_ok=True)
-    os.chmod(os.path.join(env.home, ".nitro"), 0o500)
+    os.makedirs(os.path.join(env.home, ".paddock"), exist_ok=True)
+    os.chmod(os.path.join(env.home, ".paddock"), 0o500)
     try:
         cp, dt = _hook(env)
         assert cp.returncode == 0 and dt < 1.0
     finally:
-        os.chmod(os.path.join(env.home, ".nitro"), 0o700)
+        os.chmod(os.path.join(env.home, ".paddock"), 0o700)
 
 
 @pytest.mark.slow
@@ -270,7 +273,8 @@ def test_hook_spawns_one_detached_run(env):
     assert cp.returncode == 0 and dt < 1.0
     s = _spawned(env)
     assert s["argv"][1:] == ["-I", "-m", "paddock_member", "run"]
-    assert cli.build_parser().parse_args(["run", "--trigger", "hook:claude_code:Stop"]).func   # a v0.1.x spawn line
+    with pytest.raises(SystemExit):                               # the removed `run --trigger` (ADR-023 [023.2])
+        cli.build_parser().parse_args(["run", "--trigger", "x"])
     assert s["new_session"] is True
     os.unlink(os.path.join(env.tmp, "spawned.json"))
     _hook(env)                                                    # within 60 s: no second spawn

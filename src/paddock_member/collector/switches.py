@@ -1,6 +1,6 @@
 """Usage switches and their defaults.
 
-The switches live in ~/.nitro/paddock/config.json (paddock_member.config), the one source of truth. Collector
+The switches live in ~/.paddock/config.json (paddock_member.config), the one source of truth. Collector
 bookkeeping (first review done, entry points last seen, nudge times) lives in the collector's state.json.
 
 Entry points that change the switches (all go through set_switch / sync_entry_point):
@@ -130,9 +130,9 @@ def session_start_message(pending: int, quarantined: int = 0, now: float | None 
     waiting = pending + quarantined
     if waiting > 0:
         if now - float(state.get("last_nudge_at") or 0) >= NUDGE_COOLDOWN_SECONDS:
-            msg = (f"Paddock: {waiting} contribution draft(s) from recent agent sessions are waiting for the "
+            msg = (f"Paddock: {waiting} draft card(s) from recent agent sessions are waiting for the "
                    "member's OK" + (f" ({quarantined} need a new approval)" if quarantined else "") + ". Nothing "
-                   "is uploaded until the member approves a draft by name. At a natural pause (not in the middle "
+                   "is shared until the member approves one by name. At a natural pause (not in the middle "
                    "of the member's task), tell the member in one line and offer to show them. If they agree, run "
                    "`paddock outbox list` and show the drafts exactly as printed. Only for a draft the member "
                    "explicitly says yes to, run `paddock outbox approve <id>@<hash8>` with the id and hash shown "

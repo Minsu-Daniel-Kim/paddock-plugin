@@ -1,7 +1,7 @@
 """Synthetic session stores for the four agents, a fake model runner, a fake `paddock_member.auth`, and the `env`
 fixture. Every text here is invented; no real session content (BAN-24). Ported from the P-1b test conftest.
 
-Each test gets its own $HOME (the collector, the outbox, ~/.nitro and every agent store live under it), a development
+Each test gets its own $HOME (the collector, the outbox, ~/.paddock and every agent store live under it), a development
 build of `api.py` pointed at a closed local port (so an unexpected request fails as offline), the fake model runner
 in place of every headless agent CLI, and a fake `paddock_member.auth` (M4-11) with the notice accepted and a token.
 Nothing outside tmp_path is read or written.
@@ -34,6 +34,9 @@ def iso(ts: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(ts)) + ".000Z"
 
 
+from paddock_member.auth import notice as _real_notice  # noqa: E402  the real texts, imported before any swap
+
+
 class FakeAuth(types.ModuleType):
     """Stands in for paddock_member.auth (M4-11): read_token(origin), accepted_notice_version(), register()."""
 
@@ -50,6 +53,30 @@ class FakeAuth(types.ModuleType):
 
     def accepted_notice_version(self) -> int | None:
         return self.notice
+
+    # The first `paddock setup` (one question, member-agent §14.1): the real notice texts, and a sign-in that the test
+    # decides (`login_rc`: 0 signs in, 3 is still waiting, anything else fails). `login_words` records what it got.
+    login_rc = 0
+    login_words: list = []
+
+    def notice_summary(self) -> str:
+        return _real_notice.NOTICE_SUMMARY
+
+    def notice_digest(self) -> str:
+        return _real_notice.NOTICE_DIGEST
+
+    def login_with_words(self, words, args, *, again, wait) -> int:
+        self.login_words = [*self.login_words, words]
+        return self._sign_in()
+
+    def continue_login(self, *, again, wait) -> int:
+        return self._sign_in()
+
+    def _sign_in(self) -> int:
+        self.logins += 1
+        if self.login_rc == 0:
+            self.token, self.notice = TOKEN_A, member_config.NOTICE_VERSION
+        return self.login_rc
 
     def register(self, sub, origin=None) -> None:
         """M4-11's `login` needs a terminal; here it records the call and fails as it does without one."""
@@ -89,13 +116,17 @@ def env(tmp_path, monkeypatch):
         pass
     e = E()
     e.home = os.path.realpath(str(home))
-    e.nitro_home = os.path.join(e.home, ".nitro")
+    e.paddock_home = os.path.join(e.home, ".paddock")
     e.data_home = config.data_home()
     e.project = os.path.realpath(str(tmp_path)) + "/work/demo-app"
     e.auth = auth
     e.fake = runner
     e.tmp = os.path.realpath(str(tmp_path))
     os.makedirs(e.project)
+    # The login `paddock login` would have recorded for TOKEN_A (the fake auth's token): the inbox copies are bound to
+    # it (`inbox/store.py`, `account.json`). MEMBER_A is the fake server's member of TOKEN_A.
+    from paddock_member.inbox import store as inbox_store
+    inbox_store.save_account(api.token_fingerprint(TOKEN_A), "11111111-1111-4111-8111-111111111111")
     return e
 
 
@@ -110,7 +141,7 @@ def age(path: str, seconds_ago: float) -> None:
 
 
 def write_policy(env, doc) -> str:
-    p = os.path.join(env.nitro_home, "policies", "projects.json")
+    p = os.path.join(env.paddock_home, "policies", "projects.json")
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w") as f:
         f.write(doc if isinstance(doc, str) else json.dumps(doc))

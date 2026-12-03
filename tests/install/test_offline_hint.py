@@ -16,9 +16,9 @@ import pytest
 from paddock_member import api, cli
 from paddock_member.inbox.commands import AGENT_ENV_MARKERS
 
-HINT_START = "참고: Paddock 서버에 닿지 못했어요."
-CODEX = "Codex의 sandbox 안에서 실행 중이라 네트워크가 막혔을 수 있어요."
-GENERIC = "AI 에이전트의 sandbox 안에서 실행했다면 네트워크가 막혔을 수 있어요."
+HINT_START = "Note: could not reach the Paddock server."
+CODEX = "If this ran inside Codex's sandbox, the sandbox may block the network"
+GENERIC = "If this ran inside an AI agent's sandbox, the sandbox may block the network"
 # A line that tells the agent to change its own permissions or sandbox (rules file, config, flags) is never shown.
 PERMISSION_CHANGES = ("prefix_rule", ".codex", "config.toml", "sandbox_mode", "danger", "--sandbox", "--yolo",
                       "approval_policy", "settings.json", "allowedTools", "allowed-tools")
@@ -36,8 +36,8 @@ def _last_line(text: str) -> str:
 
 def _hint_ok(line: str) -> None:
     assert line.startswith(HINT_START)
-    assert "`paddock` 명령을 sandbox 밖에서 실행하도록 승인하거나, 자기 터미널에서 직접 실행하면 돼요." in line
-    assert "에이전트가 대신 바꾸지 않아요" in line
+    assert ("the member can approve running `paddock` outside the sandbox, or run it in their own terminal." in line)
+    assert "the agent does not change it" in line
     assert not any(p in line for p in PERMISSION_CHANGES), line
 
 
@@ -49,7 +49,7 @@ def test_GRP_23_offline_hint_names_the_sandbox(env, server, no_agent, monkeypatc
         monkeypatch.setenv(marker, "synthetic-session")
     server.g.add("gamma", "Gamma Lab", "request", "Ask to join the synthetic lab.", {})
     server.go_offline()
-    for argv in (["groups", "browse", "gamma"], ["me"]):
+    for argv in (["channels", "browse", "gamma"], ["me"]):
         code = cli.main(argv)
         out, err = capsys.readouterr()
         assert code != 0, argv
@@ -58,11 +58,11 @@ def test_GRP_23_offline_hint_names_the_sandbox(env, server, no_agent, monkeypatc
         assert HINT_START not in out                         # stderr only: `--format json` output stays JSON
         assert err.count(HINT_START) == 1
         if agent:
-            assert f"{agent}의 sandbox 안에서 실행 중이라 네트워크가 막혔을 수 있어요. 멤버에게 이렇게 전해 주세요:" in line
+            assert f"If this ran inside {agent}'s sandbox, the sandbox may block the network:" in line
         else:
-            assert GENERIC in line and "의 sandbox 안에서 실행 중이라" not in line
+            assert GENERIC in line and not any(f"{a}'s sandbox" in line for a in ("Codex", "Claude Code", "Gemini CLI"))
     assert server.requests == []
-    code = cli.main(["groups", "browse", "gamma", "--format", "json"])
+    code = cli.main(["channels", "browse", "gamma", "--format", "json"])
     out, err = capsys.readouterr()
     assert code != 0 and HINT_START not in out and _last_line(err).startswith(HINT_START)
 
@@ -98,7 +98,7 @@ def test_GRP_23_offline_login_in_codex_sandbox(throwaway_keychain, no_agent, mon
     err = capsys.readouterr().err
     assert code == 1
     lines = err.rstrip("\n").split("\n")
-    assert "paddock login: 서버에 닿지 않았어요 (offline)" in lines[-2]
+    assert "paddock login: could not reach the server (offline)" in lines[-2]
     _hint_ok(lines[-1])
     assert CODEX in lines[-1]
 
@@ -109,7 +109,7 @@ def test_MBR_13_no_hint_on_server_errors(env, server, no_agent, monkeypatch, cap
     Codex."""
     monkeypatch.setenv("CODEX_THREAD_ID", "synthetic-session")
     server.raw_error = (status, {"error": {"code": "synthetic", "message_code": "synthetic.error"}})
-    for argv in (["groups", "browse", "gamma"], ["me"]):
+    for argv in (["channels", "browse", "gamma"], ["me"]):
         code = cli.main(argv)
         out, err = capsys.readouterr()
         assert code != 0, (argv, status)
@@ -122,6 +122,6 @@ def test_MBR_13_no_hint_when_online(env, server, no_agent, monkeypatch, capsys):
     """MBR-13: a command that reached the server, and a command with no request at all, end without the hint."""
     monkeypatch.setenv("CODEX_THREAD_ID", "synthetic-session")
     assert cli.main(["me"]) == 0
-    assert cli.main(["groups", "browse", "gamma"]) == 0
+    assert cli.main(["channels", "browse", "gamma"]) == 0
     out, err = capsys.readouterr()
     assert HINT_START not in out + err

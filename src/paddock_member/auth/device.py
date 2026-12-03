@@ -5,19 +5,22 @@ provider's own codes, and gives this client a `poll_token` (a credential while t
 verification URL the member opens. This module knows no provider address, endpoint or client id.
 
 `start(api, consent, ...)`, after the member accepted the notice (`login.py`; no request is made before that):
-1. `POST /v1/auth/login/start` (the Keychain token of this origin, if any, goes along: an earlier member's login is
-   connected to the same member);
+1. `POST /v1/auth/login/start` (the Keychain token of this origin, if any, goes along as the same-device proof: when
+   it is a valid token of the member who logs in, the server knows this Mac is not a new device and sends no new-device
+   notice; it never joins the login to another member);
 2. the poll token goes into the Keychain item `paddock-login` right away (`keychain.store_poll_token`), and
-   `~/.nitro/paddock/login_pending.json` (mode 600) keeps what `--continue` needs and is not secret: the origin, the
+   `~/.paddock/login_pending.json` (mode 600) keeps what `--continue` needs and is not secret: the origin, the
    code and URLs, the expiry and interval, and the consent (method, the member's words, the notice digest);
 3. the code and the URL are shown (`verification_uri_complete`, else `verification_uri` with the code to type), and
    the browser is opened only for an `https` URL;
 4. the login is polled every `interval` seconds (`wait`): 428 keeps waiting, 429 waits the interval the server gives,
-   503 and a network failure wait and try again, 403 / 409 / 410 say why and end, nothing past `expires_in`;
+   503 and a network failure wait and try again, 403 / 410 (and any other refusal) say why and end, nothing past
+   `expires_in`;
 5. on success the token goes into the Keychain (`keychain.store` replaces the earlier item; when that fails the
-   earlier item is unchanged), `consent.json` records notice version 2 and the method, and the poll token item and the
-   pending file are removed. When the server asks for a handle, the member is asked at their terminal, or told the
-   next command when there is none.
+   earlier item is unchanged), the local inbox copies of the earlier login are removed (`_clear_member_state`),
+   `consent.json` records the notice version (3) and the method, and the poll token item and the pending file are removed.
+   When the server asks for a handle, the member is asked at their terminal, or told the next command when there is
+   none.
 
 `resume(api, ...)` (`paddock login --continue`) picks the same login up from the Keychain item and the pending file:
 an agent's tool call that timed out, or a process that was killed, loses nothing.
@@ -53,8 +56,8 @@ MAX_INTERVAL_S = 60
 CONTINUE_WAIT_S = 100
 """How long one run without a terminal waits (`--continue`): under the usual agent tool time limit (2 minutes)."""
 EXIT_PENDING = 3
-INTERRUPTED_AFTER_TOKEN = ("paddock login: 로그인을 마무리하는 중에 멈췄어요. 이 로그인은 이어 받을 수 없어요. `paddock login`으로 다시 "
-                           "로그인한 뒤 `paddock devices`에서 이번에 생긴 기기를 회수해 주세요.")
+INTERRUPTED_AFTER_TOKEN = ("paddock login: stopped while finishing the login, which cannot be resumed. Log in again with "
+                           "`paddock login`, then revoke the device this attempt created in `paddock devices`.")
 """Exit status of a run that stopped waiting while the login is still open (`paddock login --continue` resumes it)."""
 LABEL_MAX = 40
 _LABEL_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -123,11 +126,11 @@ def check_label(raw: str) -> tuple[str | None, str | None]:
 
     label = clean(raw, 10_000)
     if not label:
-        return None, "--label이 비어 있어요."
+        return None, "--label is empty."
     if len(label) > LABEL_MAX:
-        return None, f"--label은 {LABEL_MAX}자까지예요 (지금 {len(label)}자)."
+        return None, f"--label takes up to {LABEL_MAX} characters (this one has {len(label)})."
     if secret_scan.scan(label):
-        return None, "--label에 비밀 값처럼 보이는 것이 있어요."
+        return None, "--label contains something that looks like a secret."
     return label, None
 
 
@@ -182,13 +185,13 @@ def clear_pending(origin: str) -> None:
 def _show(state: dict, *, open_it: bool) -> None:
     code, uri, complete = state["user_code"], state["verification_uri"], state.get("verification_uri_complete")
     url = complete or uri
-    _out("Paddock 로그인")
+    _out("Paddock sign-in")
     if complete:
-        _out(f"브라우저에서 이 코드가 보이는지 확인하고 승인하세요: {code}")
+        _out(f"In the browser, confirm the code shows {code} and sign in.")
     else:
-        _out(f"브라우저에서 아래 주소를 열고 이 코드를 넣으세요: {code}")
+        _out(f"Open this address in the browser, enter the code {code} and sign in:")
     if not _https(url):
-        _out(f"{url}  (https 주소가 아니어서 브라우저를 열지 않았어요)")
+        _out(f"{url}  (not an https address, so the browser was not opened)")
         return
     opened = False
     if open_it:
@@ -196,39 +199,44 @@ def _show(state: dict, *, open_it: bool) -> None:
             opened = bool(open_browser(url))
         except Exception:  # noqa: BLE001  no browser is not an error: the URL is shown
             opened = False
-    _out(f"{url}" + ("  (브라우저를 열었어요)" if opened else ""))
+    _out(f"{url}" + ("  (browser opened)" if opened else ""))
+
+
+LOGIN_CONTINUE = "paddock login --continue"
 
 
 def start(api, consent: Consent, *, wait: float | None, tty=None, source_agent: str = "manual",
-          label: str | None = None) -> int:
+          label: str | None = None, again: str = LOGIN_CONTINUE, ask_handle: bool = True) -> int:
     """Start a login (after consent) and wait up to `wait` seconds (`None`: until the code expires; 0: not at all).
-    `label` is the device name the member chose (`check_label`), else `default_label()`; it is shown before it is sent."""
+    `label` is the device name the member chose (`check_label`), else `default_label()`; it is shown before it is sent.
+    `again` is the command that keeps waiting (the first `paddock setup` passes `paddock setup --continue`), and
+    `ask_handle=False` leaves the handle to the caller's next steps."""
     from paddock_member.api import ApiError
 
     origin = api.origin
     label = label or default_label()
-    _out(f"이 Mac은 기기 목록(`paddock devices`)에 '{label}'(으)로 보여요. 이름을 정하려면 --label \"<이름>\"을 쓰세요.")
+    _out(f"This Mac shows as '{label}' in `paddock devices` (name it with --label \"<name>\").")
     try:
         doc = api.login_start(label, __version__, source_agent)
     except ApiError as e:
         if e.message_code == "login.closed":
-            _err("paddock login: 아직 로그인이 열리지 않았어요. 나중에 다시 해 주세요. 아무것도 저장하지 않았어요.")
+            _err("paddock login: sign-in is not open yet. Try again later. Nothing was saved.")
         elif e.kind in ("offline", "unknown_result", "unavailable"):
-            _err(f"paddock login: 서버에 닿지 않았어요 ({e.kind}). 나중에 다시 해 주세요. 아무것도 저장하지 않았어요.")
+            _err(f"paddock login: could not reach the server ({e.kind}). Try again later. Nothing was saved.")
         else:
-            _err(f"paddock login: 로그인을 시작하지 못했어요 ({e.message_code or e.kind}). 아무것도 저장하지 않았어요.")
+            _err(f"paddock login: could not start the sign-in ({e.message_code or e.kind}). Nothing was saved.")
         return 1
     fields = _clean_start(doc)
     del doc
     if fields is None:
-        _err("paddock login: 서버 응답이 계약과 달라 시작하지 않았어요. 아무것도 저장하지 않았어요.")
+        _err("paddock login: the server's answer did not match the contract, so nothing started. Nothing was saved.")
         return 1
     poll_token = fields.pop("poll_token")
     clear_pending(origin)
     try:
         keychain.store_poll_token(origin, poll_token)
     except keychain.KeychainError as e:
-        _err(f"paddock login: Keychain에 로그인 상태를 두지 못해 멈췄어요 ({e}). 아무것도 저장하지 않았어요.")
+        _err(f"paddock login: could not keep the sign-in state in the Keychain ({e}). Nothing was saved.")
         return 1
     now = _now()
     record = {"method": consent.method}
@@ -241,18 +249,20 @@ def start(api, consent: Consent, *, wait: float | None, tty=None, source_agent: 
         _write_pending(state)
     except OSError:
         clear_pending(origin)
-        _err("paddock login: 로그인 상태 파일을 쓰지 못해 멈췄어요. 아무것도 저장하지 않았어요.")
+        _err("paddock login: could not write the sign-in state file. Nothing was saved.")
         return 1
     _show(state, open_it=True)
     if wait == 0:
         minutes = max(1, round(fields["expires_in"] / 60))
-        _out(f"이 코드는 약 {minutes}분 동안 유효해요. 브라우저에서 승인한 뒤 `paddock login --continue`로 로그인을 마치세요.")
+        _out(f"The code is valid for about {minutes} minutes. After signing in in the browser, finish with `{again}`.")
         return 0
-    _out(f"승인을 기다리는 중… (최대 {max(1, round(fields['expires_in'] / 60))}분)")
-    return _wait(api, state, poll_token, consent, wait=wait, tty=tty, sleep_first=True, source_agent=source_agent)
+    _out(f"Waiting for the sign-in… (up to {max(1, round(fields['expires_in'] / 60))} minutes)")
+    return _wait(api, state, poll_token, consent, wait=wait, tty=tty, sleep_first=True, source_agent=source_agent,
+                 again=again, ask_handle=ask_handle)
 
 
-def resume(api, *, wait: float | None, tty=None, source_agent: str = "manual") -> int:
+def resume(api, *, wait: float | None, tty=None, source_agent: str = "manual", again: str = LOGIN_CONTINUE,
+           ask_handle: bool = True) -> int:
     """`paddock login --continue`: the login in progress, from the Keychain item and the pending file."""
     origin = api.origin
     state = _read_pending()
@@ -266,19 +276,20 @@ def resume(api, *, wait: float | None, tty=None, source_agent: str = "manual") -
             or not isinstance(state.get("interval"), int) or not isinstance(state.get("user_code"), str)
             or not isinstance(state.get("verification_uri"), str)):
         clear_pending(origin)
-        _err("paddock login --continue: 이어 받을 로그인이 없어요. `paddock login`으로 새로 시작하세요.")
+        _err("paddock login --continue: no login to continue. Start one with `paddock login`.")
         return 1
     if _now() >= state["expires_at"]:
         clear_pending(origin)
-        _err("paddock login: 로그인 코드가 만료됐어요. `paddock login`으로 새로 시작하세요.")
+        _err("paddock login: the sign-in code expired. Start again with `paddock login`.")
         return 1
     _show(state, open_it=False)
-    _out("승인을 기다리는 중…")
-    return _wait(api, state, poll_token, consent, wait=wait, tty=tty, sleep_first=False, source_agent=source_agent)
+    _out("Waiting for the sign-in…")
+    return _wait(api, state, poll_token, consent, wait=wait, tty=tty, sleep_first=False, source_agent=source_agent,
+                 again=again, ask_handle=ask_handle)
 
 
 def _wait(api, state: dict, poll_token: str, consent: Consent, *, wait: float | None, tty, sleep_first: bool,
-          source_agent: str) -> int:
+          source_agent: str, again: str = LOGIN_CONTINUE, ask_handle: bool = True) -> int:
     from paddock_member.api import ApiError
 
     origin = state["origin"]
@@ -292,12 +303,12 @@ def _wait(api, state: dict, poll_token: str, consent: Consent, *, wait: float | 
             now = _now()
             if now + delay >= expires_at:
                 clear_pending(origin)
-                _err("paddock login: 승인 전에 로그인 코드가 만료됐어요. `paddock login`으로 새로 시작하세요.")
+                _err("paddock login: the sign-in code expired before the sign-in. Start again with `paddock login`.")
                 return 1
             if now + delay > budget_end:
                 left = int(expires_at - now)
-                _out(f"아직 브라우저에서 승인하지 않았어요 (남은 시간 약 {left}초). 승인한 뒤 `paddock login --continue`를 "
-                     "다시 실행하세요.")
+                _out(f"Not signed in in the browser yet (about {left} seconds left). Run `{again}` again after "
+                     "signing in.")
                 return EXIT_PENDING
             if delay:
                 _sleep(delay)
@@ -323,10 +334,10 @@ def _wait(api, state: dict, poll_token: str, consent: Consent, *, wait: float | 
                 return 1
             break
     except KeyboardInterrupt:
-        _err("paddock login: 기다리기를 멈췄어요. `paddock login --continue`로 같은 로그인을 이어서 기다릴 수 있어요.")
+        _err(f"paddock login: stopped waiting. `{again}` waits for the same login.")
         return 130
     try:
-        return _finish(api, state, result, consent, tty=tty, source_agent=source_agent)
+        return _finish(api, state, result, consent, tty=tty, source_agent=source_agent, ask_handle=ask_handle)
     except KeyboardInterrupt:
         # The server already ended this login (the token is in its one answer): nothing is left to continue.
         clear_pending(origin)
@@ -344,26 +355,23 @@ def _poll_error(e) -> str:
     if e.status == 503 or e.kind in ("offline", "unknown_result", "unavailable"):
         return "retry"
     if code == "login.denied":
-        return "paddock login: 브라우저에서 로그인을 거부했어요. 아무것도 저장하지 않았어요."
+        return "paddock login: the sign-in was declined in the browser. Nothing was saved."
     if code == "login.email_unverified":
-        return "paddock login: 확인되지 않은 이메일이라 로그인하지 않았어요. 이메일을 확인한 뒤 다시 해 주세요."
+        return "paddock login: the email is not verified, so no login was made. Verify it and try again."
     if code == "login.notice_outdated":
-        return ("paddock login: 서버의 데이터 안내가 이 client의 안내와 달라요. client를 업데이트한 뒤 다시 로그인해 "
-                "주세요. 아무것도 저장하지 않았어요.")
-    if code == "login.identity_conflict":
-        return ("paddock login: 이 Mac은 다른 계정으로 로그인했던 멤버예요. 처음 로그인한 이메일로 들어오거나 운영자에게 "
-                "합치기를 요청하세요.")
+        return ("paddock login: the server's data notice differs from this client's. Update the client and log in "
+                "again. Nothing was saved.")
     if e.status == 410:
-        return "paddock login: 로그인 시간이 지났거나 이미 끝난 로그인이에요. `paddock login`으로 새로 시작하세요."
-    return f"paddock login: 로그인하지 못했어요 ({code or e.kind}). 아무것도 저장하지 않았어요."
+        return "paddock login: the sign-in timed out or already ended. Start again with `paddock login`."
+    return f"paddock login: the login failed ({code or e.kind}). Nothing was saved."
 
 
-def _finish(api, state: dict, result: dict, consent: Consent, *, tty, source_agent: str) -> int:
+def _finish(api, state: dict, result: dict, consent: Consent, *, tty, source_agent: str, ask_handle: bool = True) -> int:
     origin = state["origin"]
     token = result.get("token") if isinstance(result, dict) else None
     clear_pending(origin)  # the attempt is over on the server either way: the token is in this answer only
     if not keychain.valid_token(token if isinstance(token, str) else ""):
-        _err("paddock login: 서버 응답에 token이 없어 저장하지 않았어요. `paddock login`으로 다시 해 주세요.")
+        _err("paddock login: the server's answer had no token, so nothing was saved. Try `paddock login` again.")
         return 1
     try:
         had_token = keychain.read(origin) is not None
@@ -372,53 +380,72 @@ def _finish(api, state: dict, result: dict, consent: Consent, *, tty, source_age
     try:
         keychain.store(origin, token)
     except keychain.KeychainError as e:
-        _err(f"paddock login: 새 token을 Keychain에 넣지 못했어요 ({e}). 이전 token은 그대로예요. 서버에는 이 로그인의 "
-             "기기가 생겼으니 다시 로그인한 뒤 `paddock devices`에서 회수해 주세요.")
+        _err(f"paddock login: could not put the new token in the Keychain ({e}); the previous token is unchanged. The "
+             "server has a device for this login: log in again and revoke it in `paddock devices`.")
         return 1
+    from paddock_member import api as api_mod
+    token_fp = api_mod.token_fingerprint(token)
     del token
+    member = result.get("member") if isinstance(result.get("member"), dict) else {}
+    _clear_member_state(token_fp, member.get("member_id"))
     try:
         write_consent(NOTICE_VERSION, origin, consent.method)
     except OSError:
-        _err("paddock login: 로그인했지만 동의 기록(consent.json)을 쓰지 못했어요. 수집은 동의 기록이 생긴 뒤에 돌아요.")
+        _err("paddock login: logged in, but the consent record (consent.json) could not be written. Collection starts only once it exists.")
         return 1
-    member = result.get("member") if isinstance(result.get("member"), dict) else {}
     from paddock_member.inbox.store import clean
 
     handle = clean(member.get("handle"), 31)
     name = clean(member.get("display_name"), 60)
-    who = " ".join(x for x in (f"@{handle}" if handle else "", f"({name})" if name else "") if x) or "Paddock 멤버"
-    _out(f"로그인했어요: {who}. token은 이 Mac의 Keychain에만 저장했어요.")
+    who = " ".join(x for x in (f"@{handle}" if handle else "", f"({name})" if name else "") if x) or "Paddock member"
+    _out(f"Logged in: {who}. The token is only in this Mac's Keychain.")
     if had_token:
-        _out("이전 token은 새 token으로 바뀌었어요. 전에 승인한 초안은 다시 승인해야 보내져요.")
-    if result.get("needs_handle") is True:
+        _out("The previous token was replaced. Drafts approved before need a new approval to be shared.")
+    if result.get("needs_handle") is True and ask_handle:
         suggestion = clean(result.get("handle_suggestion"), 31) or None
         try:
             _ask_handle(api, suggestion, tty, source_agent)
         except KeyboardInterrupt:  # logged in already: only the handle is left for later
-            _out("\nhandle은 나중에 `paddock profile set --handle <handle>`로 정할 수 있어요.")
+            _out("\nPick a handle later with `paddock profile set --handle <handle>`.")
     return 0
+
+
+def _clear_member_state(token_fp: str, member_id: object) -> None:
+    """After a new token is in the Keychain: remove the local copies that belong to whoever was logged in before (the
+    inbox, its previews and notes, the live inbox state, reply keys in flight), so another member's inbox is never
+    shown on this Mac, offline included. The next request fills them again for this login. Drafts approved under the
+    earlier token are held at send time (their approval is bound to that token and member, `outbox/send.py`)."""
+    from paddock_member.inbox import store
+
+    try:
+        store.clear()
+        # The login recorded now: every inbox copy is bound to it, so an answer to a request still in flight with the
+        # earlier token is never shown (`inbox/store.py`, `_owned`).
+        store.save_account(token_fp, member_id if isinstance(member_id, str) else None)
+    except OSError:
+        _err("paddock login: could not remove the previous login's inbox copy. Run `paddock logout`, then log in again.")
 
 
 def _ask_handle(api, suggestion: str | None, tty, source_agent: str) -> None:
     """First login: the member picks a handle at their terminal (the suggestion on Enter), or is told the command."""
     from paddock_member.profile import commands as profile
 
-    hint = f" (제안: @{suggestion})" if suggestion else ""
+    hint = f" (suggestion: @{suggestion})" if suggestion else ""
     if tty is None:
         target = suggestion or "<handle>"
-        _out(f"다음: 그룹에서 쓸 handle을 정해 주세요{hint}. 멤버가 정하면 "
-             f"`paddock profile set --handle {target} --said \"<멤버의 말 그대로>\"`")
+        _out(f"Next: ask the member for a handle{hint}; when they pick one, "
+             f"`paddock profile set --handle {target} --said \"<the member's words>\"`")
         return
     for _ in range(3):
-        tty.write(f"그룹에서 쓸 handle을 정해 주세요{hint}. Enter면 제안을 쓰고, '나중에'면 건너뜁니다: ")
+        tty.write(f"Pick your Paddock handle{hint}. Enter takes the suggestion, 'later' skips: ")
         answer = tty.readline().strip().lstrip("@")
-        if answer == "나중에" or (not answer and not suggestion):
-            _out("handle은 나중에 `paddock profile set --handle <handle>`로 정할 수 있어요.")
+        if answer.casefold() == "later" or (not answer and not suggestion):
+            _out("Pick a handle later with `paddock profile set --handle <handle>`.")
             return
         ok, why = profile.save_handle(api, answer or suggestion or "", source_agent)
         if ok:
-            _out(f"handle을 @{answer or suggestion}(으)로 정했어요.")
+            _out(f"Your handle is now @{answer or suggestion}.")
             return
         tty.write(why + "\n")
-    _out("handle은 나중에 `paddock profile set --handle <handle>`로 정할 수 있어요.")
+    _out("Pick a handle later with `paddock profile set --handle <handle>`.")
 

@@ -1,6 +1,6 @@
 """Collector paths, limits and the extraction settings.
 
-State lives under ~/.nitro/paddock/collector (mode 700): ledger.sqlite, marks/, collector.lock, collector.log,
+State lives under ~/.paddock/collector (mode 700): ledger.sqlite, marks/, collector.lock, collector.log,
 state.json, extract-cwd/ (extraction runs; inside the package's own data directory, which is never collected).
 """
 from __future__ import annotations
@@ -52,7 +52,7 @@ def data_home() -> str:
 
 def ensure_data_home() -> str:
     d = data_home()
-    for p in (member_config.nitro_dir(), member_config.paddock_dir(), d, os.path.join(d, "marks")):
+    for p in (member_config.paddock_dir(), d, os.path.join(d, "marks")):
         os.makedirs(p, mode=0o700, exist_ok=True)
     try:
         os.chmod(d, 0o700)

@@ -69,14 +69,36 @@ def test_other_cli_failures_back_off_only_that_runner(env, monkeypatch, kind):
     assert calls.count("codex") >= 1
 
 
+DOCTOR_HEADS = ("Login: ", "Collecting: ", "Drafts waiting: ", "Channels: ", "Hooks: ", "Problems: ")
+
+
 def test_doctor_and_preview_show_counts_not_secrets(env, capsys):
-    assert cli.main(["doctor"]) == 0 and "collector: 아직 돈 적 없음" in capsys.readouterr().out
+    assert cli.main(["doctor", "--verbose"]) == 0 and "Collector: has not run yet" in capsys.readouterr().out
     write_claude(env, sid="s1", turns=[("Use key AKIA" + "Q7XK2M3PLW4RT6ZN to deploy", "Deployed.")])
     collector.run(baseline=0.0, force_batch=True)
-    assert cli.main(["doctor"]) == 0
+    assert cli.main(["doctor", "--verbose"]) == 0
     out = capsys.readouterr().out
     assert "claude_code" in out and "mode auto_and_ask" in out and "processed" in out and "pending=1" in out
     assert env.auth.token not in out
     assert cli.main(["preview"]) == 0
     out = capsys.readouterr().out
     assert "aws-access-key=1" in out and "AKIA" not in out and '"contribute_context"' not in out
+
+
+def test_MBR_13_doctor_default_is_six_lines(env, capsys):
+    """M11-20 scope 6: `paddock doctor` prints six lines (login, collecting and ask before sharing, drafts waiting,
+    channels and inbox, hooks per agent, problems); every other detail moves to `--verbose`, which starts with the
+    same six lines. `setup` calls `cmd_doctor` with args that have no `verbose`: that is the six lines too."""
+    write_claude(env, sid="s1", turns=[("Deploy the synthetic thing", "Deployed.")])
+    collector.run(baseline=0.0, force_batch=True)
+    assert cli.main(["doctor"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 6 and [line.split(": ", 1)[0] + ": " for line in lines] == list(DOCTOR_HEADS)
+    assert lines[1] == "Collecting: on · Ask before sharing: on" and lines[2].startswith("Drafts waiting: 1")
+    assert env.auth.token not in "\n".join(lines)
+    from paddock_member.collector import commands
+    assert commands.cmd_doctor(object()) == 0
+    assert capsys.readouterr().out.splitlines() == lines
+    assert cli.main(["doctor", "--verbose"]) == 0
+    verbose = capsys.readouterr().out.splitlines()
+    assert verbose[:6] == lines and len(verbose) > 12 and "Sessions per agent:" in verbose

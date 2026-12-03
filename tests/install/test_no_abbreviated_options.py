@@ -21,7 +21,8 @@ def test_MBR_08_no_parser_accepts_abbreviations():
 
 
 @pytest.mark.parametrize("argv", [["profile", "set", "--bio", "x", "--sa", "yes"], ["inbox", "close", "x", "--sa", "y"],
-                                  ["login", "--sa", "yes"], ["settings", "show", "--fo", "json"]])
+                                  ["login", "--sa", "yes"], ["settings", "show", "--fo", "json"],
+                                  ["folders", "on", "/tmp/x", "--sa", "yes"], ["card-types", "on", "solved", "--sa", "y"]])
 def test_MBR_08_abbreviated_option_is_an_error(argv):
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(argv)

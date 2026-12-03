@@ -1,4 +1,4 @@
-"""The one confirmation every group change needs, decided before any request is made.
+"""The one confirmation every channel change needs, decided before any request is made.
 
 Two ways, as for the inbox answers and the profile:
 - **the member's words**: their agent passes what the member said in this conversation, verbatim (`--said`, 1-500
@@ -23,15 +23,12 @@ import sys
 from ..inbox import commands as inbox_commands
 from ..inbox.store import clean
 from ..local import secrets
+from ..wording import NEED_CONFIRMATION, not_typed, type_to_confirm
 
 __all__ = ["NEED_CONFIRMATION", "Confirmation", "source_agent"]
 
 # Gemini CLI's tool shell sets this (its run_shell_command documentation); the inbox markers cover Claude Code and Codex.
 GEMINI_CLI_MARKER = "GEMINI_CLI"
-NEED_CONFIRMATION = ("이 명령은 멤버가 이 대화에서 직접 요청했을 때만 에이전트가 멤버의 말을 그대로 --said \"<멤버의 말>\"에 넣어 "
-                     "실행하거나, 멤버가 자기 터미널에서 직접 입력해 확인해요. 서버에 아무것도 보내지 않았어요. (Run by an "
-                     "agent only when the member asked for it in this conversation, with their exact words in --said; "
-                     "otherwise the member runs it in their own terminal. Nothing was sent.)")
 
 
 WORDS_MAX = 500
@@ -39,8 +36,7 @@ SESSION_MAX = 200
 _PADDOCK_TOKEN = re.compile(r"\b(?:pdt|plt)_[A-Za-z0-9_-]{8,}")
 _INVITE_LINK = re.compile(r"\S*/j/[A-Za-z0-9_-]+\S*")
 _INVITE_CODE = re.compile(r"\bpdg_[A-Za-z0-9_-]+")
-EMPTY_WORDS = ("--said가 비어 있어요. 멤버가 이 대화에서 한 말을 그대로 넣어야 해요. 서버에 아무것도 보내지 않았어요. "
-               "(--said must hold the member's own words from this conversation. Nothing was sent.)")
+EMPTY_WORDS = "--said must hold the member's own words from this conversation. Nothing was sent."
 
 
 def redact_words(raw: object, limit: int) -> str:
@@ -48,8 +44,8 @@ def redact_words(raw: object, limit: int) -> str:
     patterns of the client's scanner, Paddock tokens (`pdt_`, `plt_`), invite links (`.../j/<code>`) and codes."""
     text = clean(raw, 10_000, multiline=True)
     text = _PADDOCK_TOKEN.sub("[REDACTED:paddock-token]", text)
-    text = _INVITE_LINK.sub("[초대 링크]", text)
-    text = _INVITE_CODE.sub("[초대 코드]", text)
+    text = _INVITE_LINK.sub("[invite link]", text)
+    text = _INVITE_CODE.sub("[invite code]", text)
     text, _found = secrets.redact(text)
     return text[:limit] if limit else text
 
@@ -59,8 +55,8 @@ def _words(raw: str) -> tuple[str | None, str | None]:
     if not words:
         return None, EMPTY_WORDS
     if len(words) > WORDS_MAX:
-        return None, (f"--said는 {WORDS_MAX}자까지예요 (지금 {len(words)}자). 멤버가 이 요청을 말한 문장만 그대로 넣어 "
-                      "주세요. 서버에 아무것도 보내지 않았어요.")
+        return None, (f"--said takes up to {WORDS_MAX} characters (now {len(words)}): only the member's sentence "
+                      "asking for this, verbatim. Nothing was sent.")
     return words, None
 
 
@@ -117,16 +113,16 @@ class Confirmation:
             return None
         return cls(None, None, term)
 
-    def ask(self, shown: str, words: tuple[str, str]) -> bool:
+    def ask(self, shown: str, words: tuple[str, ...]) -> bool:
         """Show what will change; at the terminal, go ahead only when the member types one of `words`."""
         if self.terminal is None:
             _say(shown.rstrip("\n"), err=self.quiet)
             return True
         self.terminal.write("\n" + shown.rstrip("\n") + "\n")
-        typed = self.terminal.ask(f"계속하려면 '{words[0]}' (또는 '{words[1]}')를 입력하세요. 다른 입력은 취소예요: ")
+        typed = self.terminal.ask(type_to_confirm(words[0]))
         if typed in words:
             return True
-        _say(f"'{words[0]}'를 입력하지 않아 서버에 아무것도 보내지 않았어요.")
+        _say(not_typed(words[0]))
         return False
 
     def show(self, text: str) -> None:

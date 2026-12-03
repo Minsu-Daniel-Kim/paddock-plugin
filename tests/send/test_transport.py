@@ -7,7 +7,7 @@ import pytest
 
 from fixtures.server import FakeServer
 from fixtures.sessions import TOKEN_A, approve_without_sending, off, queue_request
-from paddock_member import api, cli
+from paddock_member import api, cli, wording
 from paddock_member import config as member_config
 from paddock_member.outbox import send, store
 
@@ -160,7 +160,7 @@ def test_MBR_13_not_logged_in_sends_nothing(env, server, monkeypatch, capsys):
     env.auth.token = None
     before = len(server.requests)
     assert cli.main(["outbox", "approve", ref]) == 1
-    assert "로그인 필요" in capsys.readouterr().out and server.requests[before:] == []
+    assert wording.LOGIN_NEEDED in capsys.readouterr().out and server.requests[before:] == []
 
 
 def test_MBR_13_request_keeps_only_contract_fields(env, server, monkeypatch, capsys):

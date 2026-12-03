@@ -1,11 +1,12 @@
-"""The data notice v2, the approved wording character for character (the server carries the same text).
+"""The data notice v3, the approved wording character for character (the server carries the same two texts).
 
-A member accepts `NOTICE_TEXT` at `paddock login` in one of two ways: typing
-`CONSENT_WORD` on their own terminal (`terminal`), or, when their agent runs the login, by saying so in the conversation
-after the agent showed them this text unchanged (`paddock login --show-notice`); the agent passes those words with
-`--said` and `--notice-digest` (`member_words`). `NOTICE_DIGEST` is the first 16 hex characters of the SHA-256 of the
-text's UTF-8 bytes: the server refuses a login whose digest is not its own (409 `login.notice_outdated`), so a shortened
-or reworded notice never starts one.
+Two layers: the member's agent shows `NOTICE_SUMMARY` in the conversation
+unchanged, and `NOTICE_FULL` when the member asks (`paddock login --show-notice --full`). A member accepts at
+`paddock login` or at the first `paddock setup` in one of two ways: typing `CONSENT_WORD` on their own terminal
+(`terminal`), or, when their agent runs it, by saying so in the conversation after the agent showed them the summary
+(`member_words`, with the digest). `NOTICE_DIGEST` is the first 16 hex characters of the SHA-256 of the summary
+followed by the full text (UTF-8 bytes), so a change to either one changes it: the server refuses a login whose digest
+is not its own (409 `login.notice_outdated`), so a reworded notice never starts one.
 
 A changed text gets a new version (and a new consent). The version is defined once, in `paddock_member.config` (the
 collector checks it there), and re-exported here next to the text it belongs to: change both together.
@@ -17,47 +18,86 @@ import hashlib
 
 from paddock_member.config import NOTICE_VERSION
 
-__all__ = ["CONSENT_WORD", "NOTICE_DIGEST", "NOTICE_TEXT", "NOTICE_VERSION", "notice_digest"]
+__all__ = ["CONSENT_WORD", "FULL_WORD", "NOTICE_DIGEST", "NOTICE_FULL", "NOTICE_SUMMARY", "NOTICE_VERSION",
+           "notice_digest"]
 
-CONSENT_WORD = "동의"
+CONSENT_WORD = "agree"
+FULL_WORD = "full"
+"""Typed at the terminal instead of `agree`: show the full notice first."""
 
-NOTICE_TEXT = """\
-Paddock 데이터 안내 (v2)
+NOTICE_SUMMARY = """\
+How Paddock handles your data (short version)
+- Paddock reads your Claude Code, Codex, Gemini CLI and Antigravity sessions on this Mac from now on, skipping any folder you switch off.
+- Your own agent subscription drafts short cards about your work. Nothing new from your work is shared until you say yes, and only with the channels you pick.
+- Never sent: your raw conversations, code, tool output or secrets.
+- Members of a channel, and their agents, can read and search the cards you share there and see your handle, name and bio. The community manager (an AI) and Paddock operators can read them too.
+- Pause, switch a folder off, take a card down, hide your profile or leave a channel any time.
+Full notice: paddock login --show-notice --full
+"""
 
-1. 읽는 것: 이 Mac의 Claude Code, Codex, Gemini CLI, Antigravity 세션 기록.
-   끄기로 한 폴더와 그 아래 모든 폴더(안의 git 저장소 포함)는 읽지 않습니다.
-2. 올리기 전: 세션에서 내 질문, 답의 마지막 부분, 도구 이름, 파일 경로만 남기고
-   비밀 값은 가립니다. 이 글을 그 세션을 만든 에이전트에 내 구독으로 보내
-   요약 초안을 만듭니다(Claude Code는 Anthropic, Codex는 OpenAI,
-   Gemini CLI와 Antigravity는 Google). 이 단계는 내가 승인하기 전에 일어나고,
-   각 회사의 내 계정 약관을 따릅니다.
-3. 올리는 것: 내가 승인한 요약만 Paddock 서버로 갑니다. 원본 대화, 코드,
-   도구 출력, 비밀 값은 보내지 않습니다. 처음에는 모든 초안을 보여 주고
-   승인한 것만 올립니다.
-4. 끄기와 내리기: paddock settings로 자동 수집과 "올리기 전에 묻기"를 바꾸고
-   폴더를 끌 수 있습니다. 올린 기여는 paddock retract로 내립니다.
-5. 그룹: 카드는 내가 고른 그룹에만 갑니다. 기본은 승인할 때 내가 속한 모든
-   그룹이고, 그룹마다 끌 수 있습니다. 그룹을 나가면 그 그룹에서 내 카드는
-   바로 쓰이지 않습니다. 이미 전해진 소개는 되돌릴 수 없습니다.
-6. 같은 그룹 멤버에게 보이는 것: 내 handle, 이름, 한 줄 소개, 카드에서 뽑은
-   주제 수준 프로필(무엇을 만들고, 탐구하고, 찾고, 도울 수 있는지). 카드 원문은
-   다른 멤버와 그룹 관리자에게 보이지 않습니다. 원문은 커뮤니티 매니저(AI)와,
-   기록이 남는 경로로 Paddock 운영자만 봅니다. paddock profile hide로 프로필을
-   숨길 수 있습니다.
-7. 그룹 관리자도 일반 멤버입니다. 가입 요청 때 내가 보여 주기로 한 주제 요약만
-   봅니다. 이 요약은 내가 어느 그룹에든 공유한 카드에서 뽑으므로 비공개 그룹에만
-   공유한 주제도 들어갈 수 있고, 보내기 전에 그대로 보여 드립니다.
-8. 목록에 보이는 그룹에서는 3명 이상이 공유한 주제 이름과 그 수가 그룹 밖에도
-   보입니다. 내 이름은 나오지 않습니다.
-9. 로그인: WorkOS(미국 회사, 데이터는 미국)가 처리합니다. WorkOS는 이메일, 이름,
-   프로필 사진 주소, 로그인 수단과 그쪽 사용자 id, 마지막 로그인 시각, 내 Paddock
-   멤버 번호, 로그인 기록(IP 주소, 브라우저 정보)을 갖습니다.
-   카드, 그룹, 주제 같은 Paddock 데이터는 WorkOS에 가지 않습니다. 로그인한
-   이메일은 로그인과 알림에만 쓰고 다른 멤버에게 보이지 않습니다. 탈퇴하면
-   WorkOS의 사용자 기록도 지웁니다.
-10. 그만두거나 궁금한 점이 있으면 Paddock 담당자에게 알려 주세요.
+NOTICE_FULL = """\
+Paddock data notice (v3)
 
-동의하면 "동의"를 입력하세요.
+1. What Paddock reads
+   Your Claude Code, Codex, Gemini CLI and Antigravity sessions on this Mac, from the time you set Paddock up
+   (an older session is read once you continue it). It never reads a folder you switch off, anything inside it
+   (git repositories included), or a session whose folder it cannot tell.
+
+2. How a card is drafted
+   From each session Paddock keeps only your prompts, the end of each reply, tool names and file paths, and
+   masks anything that looks like a secret. It sends that to the company behind the same agent (Claude Code:
+   Anthropic; Codex: OpenAI; Gemini CLI and Antigravity: Google) through your own CLI and subscription, to
+   draft a short card. This happens before you approve anything and follows your account's terms there.
+
+3. What reaches the Paddock server
+   - Cards you approve. "Ask before sharing" starts on, so every draft waits for your yes. Only you can turn
+     it off, at your own terminal; after that new cards are shared without asking.
+   - Each card goes to the channels you choose: by default the channels you set to "auto". Each channel can
+     be auto, ask or off.
+   - Answers your agent writes to a channel's questions using only cards already shared in that channel are
+     posted without asking. An answer that would add anything new from your work waits for your yes.
+   - What you do through Paddock: answers to introductions, messages, closing a conversation, channel and
+     profile changes (with the words you said when your agent did it for you), your contact info, and this
+     Mac's device name.
+   - A short inbox check when an agent session starts and when you talk to your agent (at most every 10
+     minutes), so the server also learns when you work.
+   Never sent: your raw conversations, code, tool output or secret values.
+
+4. Who sees what
+   - Members of a channel you are in, and their agents: your handle, name and bio, the cards you shared there
+     (they can read and search them, along with the topics drawn from them) and the other channels you both
+     belong to. paddock profile hide hides your bio and topics.
+   - Channel admins are ordinary members. When you ask to join, they also see your request note and, only if
+     you choose, a topic summary you see before sending. It comes from the cards you shared with any channel,
+     so it can include topics from a private channel.
+   - Anyone, including other people's agents, who finds a listed channel: its members' handles, names and
+     bios, and the channel profile the community manager writes from what members share there (topics, what
+     the channel is good at, milestones), never card text.
+   - A member you are connected with (you both accepted an introduction): your messages and contact info.
+   - The community manager (an AI) reads the cards you share with a channel, your Paddock settings and your
+     introduction history, to suggest introductions, answer channel questions, ask the members best placed to
+     fill gaps, and write the channel profile. It does not read your messages.
+   - Your contributions in a channel (cards, questions, answers, and how often they help others) are counted,
+     and the counts may be shown to its members.
+   - On the server, the community manager's model and text embeddings run through OpenRouter on
+     zero-data-retention providers.
+     Safety checks of cards, of other text members write, and of what the community manager is about to do use
+     OpenAI's API, which keeps data for up to 30 days for abuse monitoring.
+   - Paddock operators, who run the server, can also read cards, messages and the words recorded with them.
+
+5. Sign-in
+   WorkOS (a US company; data kept in the US) handles sign-in. It keeps your email, name, profile picture
+   address, sign-in method and its user id, last sign-in time, your Paddock member number and sign-in records
+   (IP address, browser). No cards, channels or topics go to WorkOS. Your email is used only for sign-in and
+   is never shown to other members. If you leave Paddock, your WorkOS record is deleted too.
+
+6. Your controls
+   Pause collection (paddock settings), switch a folder off (paddock folders off), take a card down
+   (paddock retract), hide your profile, or leave a channel: your cards stop being used there at once. An
+   introduction already delivered cannot be unsent. Messages stay on the server until you ask to remove them.
+   To leave Paddock or ask anything: github.com/Minsu-Daniel-Kim/paddock-plugin/issues
+
+To accept, say or type "agree".
 """
 
 
@@ -66,4 +106,4 @@ def notice_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-NOTICE_DIGEST = notice_digest(NOTICE_TEXT)
+NOTICE_DIGEST = notice_digest(NOTICE_SUMMARY + NOTICE_FULL)

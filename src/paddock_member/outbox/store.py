@@ -1,6 +1,6 @@
 """Outbox: drafts waiting for the member, and their sending state.
 
-One file per draft, `~/.nitro/paddock/outbox/<draft_id>.json` (600), written atomically. A draft is
+One file per draft, `~/.paddock/outbox/<draft_id>.json` (600), written atomically. A draft is
 
     {"schema": 1, "draft_id", "created_at", "origin": "collector" | "request", "source_agent",
      "project_key", "source_cwds": [...], "sharing_category", "summary": <one member-facing text>,
@@ -20,7 +20,7 @@ itself is never stored here, only its fingerprint (api.token_fingerprint).
 The groups a contribution is shared with (its audience) are part of what the member approves. An approval names
 either an audience, the sorted IDs of the member's groups (`approval.audience_group_ids`, sent as
 `audience_group_ids`), or none (`null`: the server's default, every group of the member whose sharing is `auto` at
-that moment; what earlier versions of this client sent). With an audience the hash is sha256 of the canonical JSON of
+that moment; only an automatic approval, made while asking is off, has none). With an audience the hash is sha256 of the canonical JSON of
 `{"audience_group_ids": [sorted ids], "contribute_context": ...}` (`audience_hash`), so the same draft has another
 `<id>@<hash8>` for each audience, and changing the audience voids the approval like changing the content does.
 `approval.audience_slugs` keeps the group names the member saw, for display only.

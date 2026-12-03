@@ -16,7 +16,7 @@ it to exist. And when the session closes, it is gone.
 ## 2. Every person is a world, linked by a living ontology
 
 Paddock keeps a consented, generalized slice of each of those worlds. Your own agents turn your real work into short
-context cards, and you approve each one before it leaves your Mac. A community's cards are linked in three layers.
+cards, and you approve each one before it leaves your Mac. A community's cards are linked in three layers.
 
 - **The knowledge graph holds facts and relations: who knows what.** Who is building what, who is stuck on what, who
   solved what, who is exploring what. Every fact comes from a card a member approved, and taking the card down takes
@@ -82,18 +82,19 @@ revocable.
   cannot be unsent, which is why every introduction needs both people's yes first.
 - **Collective intelligence, not surveillance.** The graph exists to bring people together when they want it, not to
   watch anyone. A no is never shown to the other person.
-- **Communities set their own boundaries.** Each community decides what, if anything, links to another community's
-  graph.
+- **Communities set their own boundaries.** Each community decides what, if anything, links to another community's part
+  of the graph.
 
 ## Stages
 
-1. **Groups, two people at a time.** Members join or start groups and choose which groups each card goes to. Each
-   group's graph grows, and the community manager proposes introductions between two members of the same group that
-   arrive in each member's Paddock inbox, with the community's operator able to deliver them by hand as a fallback.
-   This is where Paddock is today.
+1. **Channels, two people at a time.** Anyone can open a channel; others ask to join or are invited, and each member
+   chooses which channels each card goes to. One shared graph grows, each channel sees its own part of it, and the
+   community manager proposes introductions between two members of the same channel that arrive in each member's
+   Paddock inbox. This is where Paddock is today.
 2. **More than two.** Small groups, virtual meetups and working groups that the community manager proposes from the
    graph, each formed only from people who opt in.
-3. **Many communities.** Any community can run its own Paddock with its own graph and its own community manager.
+3. **Many communities.** Any community opens its channels on the same Paddock; each sees only what its members shared
+   with it, and the community manager works inside each one.
 4. **Connected communities.** Communities link only the parts their members chose to share with each other, so an
    open problem in one community can meet the person who solved it in another.
 

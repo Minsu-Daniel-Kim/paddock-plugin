@@ -94,7 +94,7 @@ def test_MBR_11_folder_switched_off_after_draft_is_not_sent(env, server, monkeyp
     assert store.load(d["draft_id"])["reason"] == "project_off"
 
 
-@pytest.mark.parametrize("notice", [None, 1, 3])
+@pytest.mark.parametrize("notice", [None, 1, 2, 4])           # the current notice is v3 (M11-20)
 def test_MBR_11_no_consent_no_scan(env, monkeypatch, notice):
     """MBR-11: without a consent record, or with another notice version, the collector neither scans nor
     extracts; nothing is sent either."""
@@ -111,8 +111,8 @@ def test_MBR_11_one_project_per_draft(env):
     """MBR-11: sessions from two projects, a batch answer that would merge everything: every draft rests on one
     project key and one sharing category; a draft citing notes of two projects is never built; a session that
     spans two projects is not collected."""
-    a = git_repo(os.path.join(env.tmp, "proj-a"), "https://github.com/nitro-test/a.git")
-    b = git_repo(os.path.join(env.tmp, "proj-b"), "git@github.com:nitro-test/b.git")
+    a = git_repo(os.path.join(env.tmp, "proj-a"), "https://github.com/sample-org/a.git")
+    b = git_repo(os.path.join(env.tmp, "proj-b"), "git@github.com:sample-org/b.git")
     write_claude(env, sid="a1", cwd=a, turns=[("Tune the queue in project A", "Done.")])
     write_claude(env, sid="a2", cwd=a, turns=[("More queue work in project A", "Done.")])
     write_codex(env, sid="44444444-0000-4000-8000-000000000001", cwd=b, turns=[("Fix auth in project B", "Done.")])
@@ -136,7 +136,7 @@ def test_MBR_11_one_project_per_draft(env):
 
 def test_policy_file_shape_is_checked(env):
     """security-data §8 shape: an entry without a valid `sharing` makes every folder off (fail closed)."""
-    p = os.path.join(env.nitro_home, "policies", "projects.json")
+    p = os.path.join(env.paddock_home, "policies", "projects.json")
     os.makedirs(os.path.dirname(p))
     json.dump({"schema": 1, "projects": [{"root": "/x", "sharing": "maybe"}]}, open(p, "w"))
     assert policy.decide(env.project) == "off"

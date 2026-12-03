@@ -2,10 +2,8 @@
 
 Always exits 0, no model call, and at most one short request to the Paddock server (the inbox summary, about 1.5
 seconds at most, `inbox/live.py`; nothing from this Mac is sent):
-1. does nothing at all under PADDOCK_COLLECTOR=1 (our own extraction runs) or before the member accepted this
-   build's notice; a member who accepted only an earlier notice (v1, before logins) gets, at most once a day, on
-   SessionStart or a prompt event, the note "로그인을 연결해 주세요: paddock login" for their agent (`LOGIN_NOTE`; no
-   network, no collection, `~/.nitro/paddock/login_note.json` keeps when);
+1. does nothing at all (no output, no network, no collection) under PADDOCK_COLLECTOR=1 (our own extraction runs)
+   or before the member accepted this build's notice;
 2. on SessionStart: syncs the usage switches from this agent's settings entry point and, when the state calls for
    it, prints the note for the agent (drafts waiting for approval / "anything worth sharing?"), plus what is new in
    the Paddock inbox (asked live, quoted previews of new items, the local copy when the server cannot be reached);
@@ -31,11 +29,6 @@ END_EVENTS = {("claude_code", "SessionEnd"), ("gemini_cli", "SessionEnd"), ("cod
 COMPACT_EVENTS = {"PreCompact", "PreCompress"}
 SPAWN_GAP_SECONDS = 60
 MAX_STDIN = 4 * 1024 * 1024
-LOGIN_NOTE_GAP_SECONDS = 24 * 3600
-LOGIN_NOTE = ("Paddock: 로그인을 연결해 주세요: paddock login\n"
-              "(Paddock의 데이터 안내가 v2로 바뀌었어요. 멤버가 새 안내에 동의하고 로그인할 때까지 이 Mac의 세션 수집을 "
-              "멈췄어요. 멤버에게 한 번 알려 주고, 멤버가 원하면 로그인을 도와주세요. The Paddock data notice changed: "
-              "session collection is paused until the member accepts it and logs in.)")
 
 
 def _config_dir(agent: str) -> str | None:
@@ -181,24 +174,6 @@ def _read_stdin(budget: float) -> str:
     return b"".join(chunks).decode("utf-8", errors="replace")
 
 
-def login_note(agent: str, event: str) -> str | None:
-    """The once-a-day note for a member who accepted only an earlier notice (v1): connect a login. None otherwise."""
-    from .. import config as member_config
-    from ..inbox import live
-    if event != "SessionStart" and event not in live.PROMPT_EVENTS:
-        return None
-    accepted = member_config.accepted_notice_version()
-    if accepted is None or accepted >= member_config.NOTICE_VERSION:
-        return None
-    stamp = os.path.join(member_config.paddock_dir(), "login_note.json")
-    last = member_config.read_json(stamp)
-    if isinstance(last, dict) and isinstance(last.get("noted_at"), (int, float)) \
-            and 0 <= time.time() - last["noted_at"] < LOGIN_NOTE_GAP_SECONDS:
-        return None
-    member_config.write_json_atomic(stamp, {"noted_at": time.time()})   # no note when it cannot be kept to once a day
-    return _output(agent, event, LOGIN_NOTE)
-
-
 def main(agent: str, event: str) -> int:
     out = None
     try:
@@ -206,7 +181,6 @@ def main(agent: str, event: str) -> int:
             return 0
         from .. import config as member_config
         if not member_config.consent_ok():
-            out = login_note(agent, event)
             return 0
         data: dict = {}
         if not sys.stdin.isatty():

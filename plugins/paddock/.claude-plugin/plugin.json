@@ -1,7 +1,7 @@
 {
   "name": "paddock",
-  "version": "0.2.0",
-  "description": "Paddock: share notes from your AI agent sessions with your Paddock community. Hooks never call a model: the session-start and prompt hooks check your Paddock inbox with one short request to the Paddock server (nothing from your sessions is sent), and the other hooks only leave a marker file for the local collector, with no network. Skill: paddock (share on request, review drafts, see or retract contributions, read the Paddock inbox, settings). With ask_before_send on (the default), nothing is uploaded until you approve a draft by name.",
+  "version": "0.2.1",
+  "description": "Paddock: share cards about your work from your AI agent sessions with your Paddock channels. Hooks never call a model: the session-start and prompt hooks check your Paddock inbox with one short request to the Paddock server (nothing from your sessions is sent), and the other hooks only leave a marker file for the local collector, with no network. Skill: paddock (share on request, review drafts, shared cards, the inbox, channels, settings). With ask before sharing on (the default), nothing is shared until you approve a draft by name.",
   "author": {
     "name": "Paddock"
   },
@@ -10,13 +10,13 @@
     "auto_collect": {
       "type": "boolean",
       "title": "Paddock: collect automatically",
-      "description": "Let the local collector read finished agent sessions and draft contributions. Off = only what you ask for.",
+      "description": "Let the local collector read finished agent sessions and draft cards. Off: only what you ask for.",
       "default": true
     },
     "ask_before_send": {
       "type": "boolean",
       "title": "Paddock: ask before sharing",
-      "description": "Hold every draft until you approve it by name (paddock outbox approve). On by default.",
+      "description": "Hold every draft until you approve it by name. On by default; only you turn it off, at your own terminal.",
       "default": true
     }
   }

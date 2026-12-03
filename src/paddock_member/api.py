@@ -20,9 +20,10 @@
   Keychain token, when there is one, goes along as `Authorization` so the server can connect the new login to the same
   member; there is never another host to send it to), `POST /v1/auth/login/poll` (no `Authorization`: the poll token is
   in the body), `POST /v1/auth/logout`, `GET /v1/me/devices`, `POST /v1/me/devices/{id}/revoke`, `GET /v1/me/profile`
-  and `PATCH /v1/me/profile`. The server alone talks to the login provider: this client knows no provider address,
+  and `PATCH /v1/me/profile`; card types (`sharing/`): `PUT /v1/me/card-types` (one confirmation, an
+  `Idempotency-Key`). The server alone talks to the login provider: this client knows no provider address,
   endpoint or client id, and opens only the verification URL the server gave (in the browser, `https` only).
-- Groups (`groups/`): reads `GET /v1/groups`, `/v1/groups/mine`, `/v1/groups/{slug}` and its `topics`, `members`,
+- Channels (`groups/`, the server's groups): reads `GET /v1/groups`, `/v1/groups/mine`, `/v1/groups/{slug}` and its `topics`, `members`,
   `members/{handle}`, `request-preview`, `leave-preview`, `requests`, `invites`, and `POST /v1/invites/preview` (the
   invite code goes in the body, never in a URL); writes (each with an `Idempotency-Key` and one confirmation: the
   member's words `member_words` or `confirmed_in_terminal: true`) `POST /v1/groups`, `PATCH /v1/groups/{slug}`, and
@@ -41,6 +42,8 @@ import json
 import os
 import re
 import ssl
+import threading
+import uuid
 from urllib.parse import quote, urlsplit
 
 from . import __version__, config
@@ -62,6 +65,8 @@ SLUG = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$")       # group slug a
 INVITE_CODE = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
 GROUP_POLICIES = ("open", "request", "invite")
 SHARING_MODES = ("auto", "ask", "off")
+# The server's card type fields (`SharingCategoriesV1`), the only keys `PUT /v1/me/card-types` takes.
+CARD_TYPE_FIELDS = ("projects", "technical_problems", "solved", "interests", "resources", "availability")
 
 
 _CODE = re.compile(r"^[a-z0-9_.]{1,64}$")
@@ -172,10 +177,22 @@ def token_fingerprint(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
 
 
+_this_thread = threading.local()
+
+
+def last_request_token_fp() -> str | None:
+    """Fingerprint of the token the last request made in this thread carried (None: none yet, or no token). The inbox
+    copies a caller writes after its request are bound to it (`inbox/store.py`), so an answer fetched with an earlier
+    login's token is never stamped as the login recorded when it is written."""
+    return getattr(_this_thread, "token_fp", None)
+
+
 class Api:
     def __init__(self, *, timeout: float = TIMEOUT_S):
         self.origin = api_origin()
         self.timeout = timeout
+        self.last_token_fp: str | None = None
+        """Fingerprint of the token the last request carried (None: none): what the inbox copies are bound to."""
 
     def current_token_fp(self) -> str | None:
         """Fingerprint of the Keychain token for this origin, or None when not logged in."""
@@ -265,7 +282,8 @@ class Api:
     def login_start(self, client_label: str, client_version: str, source_agent: str = "manual") -> dict:
         """`POST /v1/auth/login/start` {client_label, client_version} -> {poll_token, user_code, verification_uri,
         verification_uri_complete?, expires_in, interval}. The Keychain token of this origin, if any, is sent as
-        `Authorization` (an earlier member's login is connected to the same member); none is needed."""
+        `Authorization`: the same-device proof (a valid token of the member who logs in means this Mac is not a new
+        device, so no new-device notice). It never joins the login to another member; none is needed."""
         body = {"client_label": client_label[:LABEL_MAX], "client_version": client_version[:64]}
         return self._request("POST", "/v1/auth/login/start", body, source_agent, auth="optional")
 
@@ -307,6 +325,25 @@ class Api:
         confirmation = _words(member_words, session_ref) if member_words is not None else {"confirmed_in_terminal": True}
         return self._request("PATCH", "/v1/me/profile", {**fields, **confirmation}, source_agent,
                              headers={"Idempotency-Key": idempotency_key})
+
+    def set_card_types(self, types: dict, source_agent: str = "manual", member_words: str | None = None,
+                       confirmed_in_terminal: bool = False, session_ref: str | None = None,
+                       idempotency_key: str | None = None) -> dict:
+        """`PUT /v1/me/card-types` {types: {<server card type field>: bool}} plus exactly one confirmation: the
+        member's words from the conversation (`member_words`, run by their agent) or `confirmed_in_terminal: true`
+        (the member confirmed at their own terminal). Without either nothing is sent."""
+        if not isinstance(types, dict) or not types or any(
+                k not in CARD_TYPE_FIELDS or not isinstance(v, bool) for k, v in types.items()):
+            raise ApiError("invalid", reason="types")
+        if member_words is not None:
+            confirmation = _words(member_words, session_ref)
+        elif confirmed_in_terminal is True:
+            confirmation = {"confirmed_in_terminal": True}
+        else:
+            raise ApiError("invalid", reason="confirmation")
+        key = idempotency_key or str(uuid.uuid4())
+        return self._request("PUT", "/v1/me/card-types", {"types": dict(types), **confirmation}, source_agent,
+                             headers={"Idempotency-Key": key})
 
     # ------------------------------------------------------------------ groups
 
@@ -402,6 +439,8 @@ class Api:
             raise ApiError("identity_changed")
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        self.last_token_fp = token_fingerprint(token) if token else None
+        _this_thread.token_fp = self.last_token_fp
         del token
         if p.scheme == "https":
             conn: http.client.HTTPConnection = http.client.HTTPSConnection(

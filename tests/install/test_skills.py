@@ -1,6 +1,6 @@
 """M4-12 skill (Daniel 2026-12-02): the member's agent runs the CLI, so the plugin ships one skill, `paddock`, in the
 skill-creator layout: SKILL.md routes each kind of request to a reference file, and every command the skill names
-exists in the CLI."""
+exists in the CLI. The skill is English only, with one short description and one rules block."""
 import argparse
 import pathlib
 import re
@@ -8,11 +8,14 @@ import re
 from paddock_member import cli
 
 SKILLS = pathlib.Path(__file__).resolve().parents[2] / "plugins" / "paddock" / "skills"     # M4-16 repo-root layout
-REFERENCES = {"contribute": {"contribute"}, "review": {"outbox", "preview"}, "me": {"me", "retract", "doctor"},
-              "settings": {"settings"}, "inbox": {"inbox", "contact"}, "groups": {"groups", "outbox"}}
+REFERENCES = {"contribute": {"contribute"}, "review": {"outbox", "preview"},
+              "me": {"me", "retract", "doctor", "login", "logout", "whoami", "devices", "profile", "uninstall"},
+              "settings": {"settings", "folders", "card-types", "setup"}, "inbox": {"inbox", "contact"},
+              "channels": {"channels"}}
 # `paddock <command>` in inline code, or at the start of a line in a code block (M4-16: plain `paddock`, no placeholder)
-# (subcommands may hold a hyphen: `paddock groups share-existing`)
-COMMAND = re.compile(r"(?:`|^)paddock[ \t]+([a-z]+)(?:[ \t]+([a-z][a-z-]*))?", re.M)
+# (commands and subcommands may hold a hyphen: `paddock card-types`, `paddock channels share-existing`)
+COMMAND = re.compile(r"(?:`|^)paddock[ \t]+([a-z][a-z-]*)(?:[ \t]+([a-z][a-z-]*))?", re.M)
+HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
 
 
 def _choices(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
@@ -39,7 +42,9 @@ def test_paddock_skill_routes_and_references_real_commands():
     text = (skill / "SKILL.md").read_text(encoding="utf-8")
     front = text.split("---")[1]
     assert "name: paddock" in front and "description:" in front
-    assert re.search(r"[가-힣]", front) and re.search(r'"[A-Za-z][^"]+"', front)       # Korean and English triggers
+    description = re.search(r"^description: (.+)$", front, re.M).group(1)
+    assert re.search(r'"[A-Za-z][^"]+"', description) and "Also in any language the member uses" in description
+    assert not HANGUL.search(text) and len(description) <= 600            # English-first, one short trigger list
     assert sorted(p.stem for p in (skill / "references").iterdir()) == sorted(REFERENCES)
     _commands(text, top, "SKILL.md")
     for ref, expected in REFERENCES.items():
@@ -50,5 +55,6 @@ def test_paddock_skill_routes_and_references_real_commands():
     for f in [skill / "SKILL.md", *(skill / "references").iterdir()]:
         mentioned |= _commands(f.read_text(encoding="utf-8"), top, f.name)
     assert set(top) - {"hook", "run"} <= mentioned       # every member-facing command (`paddock --help`) is covered
-    for rule in ("explicit yes", "exactly as `paddock` prints", "secret", "permission prompt"):
+    for rule in ("explicit yes", "exactly as `paddock` prints", "secret", "permission prompt",
+                 'never do: turn "ask before sharing" off'):
         assert rule in text, rule

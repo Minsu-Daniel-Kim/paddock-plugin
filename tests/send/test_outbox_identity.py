@@ -29,10 +29,13 @@ def test_MBR_12_identity_change_quarantines(env, server, monkeypatch, capsys, ch
     assert stats.get("stopped") == ("unauthenticated" if change == "server_401" else None)
     capsys.readouterr()
     cli.main(["outbox", "list"])
-    assert "다시 승인 필요" in capsys.readouterr().out
+    assert "needs a new approval" in capsys.readouterr().out
     cli.main(["doctor"])
     out = capsys.readouterr().out
-    assert "다시 승인 필요" in out and TOKEN_A not in out and TOKEN_B not in out
+    assert "(1 need a new approval)" in out and TOKEN_A not in out and TOKEN_B not in out
+    cli.main(["doctor", "--verbose"])
+    out = capsys.readouterr().out
+    assert "needs a new approval" in out and TOKEN_A not in out and TOKEN_B not in out
     env.auth.token = TOKEN_A2                            # logs in again with a working token
     send.send_due()
     assert server.contribution_posts() == [] and store.load(ref.split("@")[0])["state"] == "quarantined"
@@ -65,7 +68,7 @@ def test_MBR_12_unknown_result_resend_same_token_only(env, server, monkeypatch, 
     assert len(server.contribution_posts()) == 3 and d2["state"] == "quarantined" and d2["reason"] == "maybe_sent"
     capsys.readouterr()
     cli.main(["outbox", "list"])
-    assert "이미 올라갔을 수 있음, `paddock me`로 확인" in capsys.readouterr().out
+    assert "may already be shared: check with `paddock me`" in capsys.readouterr().out
 
 
 def test_MBR_12_login_changing_during_a_send_run_sends_nothing(env, server, monkeypatch):

@@ -1,16 +1,16 @@
 {
   "name": "paddock",
-  "version": "0.2.0",
-  "description": "Paddock: usage switches, and the SessionStart and BeforeAgent hooks: the session-start note for the local collector, and a check of your Paddock inbox with one short request to the Paddock server (no model call; nothing from your sessions is sent).",
+  "version": "0.2.1",
+  "description": "Paddock: usage switches, and the SessionStart and BeforeAgent hooks: the session-start marker for the local collector, and a check of your Paddock inbox with one short request to the Paddock server (no model call; nothing from your sessions is sent).",
   "settings": [
     {
       "name": "Paddock: collect automatically",
-      "description": "true/false. Let the local collector read finished sessions and draft contributions.",
+      "description": "true/false. Let the local collector read finished sessions and draft cards.",
       "envVar": "PADDOCK_AUTO_COLLECT"
     },
     {
       "name": "Paddock: ask before sharing",
-      "description": "true/false. Hold drafts until you approve them. Turning this off works only with `paddock settings` in a terminal or Claude Code /config.",
+      "description": "true/false. Hold drafts until you approve them. Only you turn this off, at your own terminal (`paddock settings`) or in Claude Code /config.",
       "envVar": "PADDOCK_ASK_BEFORE_SEND"
     }
   ]

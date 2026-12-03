@@ -1,18 +1,15 @@
 # Share something on request (`paddock contribute`)
 
-Use only when the member asked to share something. One request = one context card = one sharing category. Queuing
-uploads nothing; the card waits for the member's approval. Cards made on request look exactly like the ones Paddock
-drafts from sessions, so another builder who has never seen this session can decide whether to talk to the member.
+Use only when the member asked to share something. One request = one card = one card type. Queuing shares nothing;
+the card waits for the member's approval. Write it so another builder who never saw this session can decide whether
+to talk to the member.
 
-1. Pick one category:
-   - `projects`: something the member is building, as a whole
-   - `technical_problems`: a non-trivial problem that is still open
-   - `solved`: a non-trivial problem the member solved, with a way others could reuse
-   - `interests`: a topic or technology the member is actively exploring
-   - `resources`: a public paper, tool, library or doc (put its public https URL in `public_url`)
-2. Write the card in plain words that make sense without this session, and generalize: no company, client,
-   customer or person names, no internal hostnames, ports, private URLs, repository or folder names, amounts,
-   account IDs, and never a key, token or password ("multi-tenant payment pipeline", not "<client> payments").
+1. Pick one card type (`category` value in brackets): projects (`projects`), open problems (`technical_problems`),
+   solved (`solved`, with a way others could reuse), interests (`interests`), resources (`resources`, a public paper,
+   tool, library or doc; put its public https URL in `public_url`).
+2. Write in plain words and generalize: no company, client, customer or person names, no internal hostnames, ports,
+   private URLs, repository or folder names, amounts or account IDs ("multi-tenant payment pipeline", not "<client>
+   payments").
 3. Queue it:
 
 ```
@@ -30,11 +27,10 @@ paddock contribute --input - --agent claude_code <<'JSON'
 JSON
 ```
 
-4. The command prints the draft as `<id>@<hash8>`, the groups it would go to and every sentence that would be
-   uploaded. Show the member that text and those groups exactly and ask whether to share it (for other groups, see
-   `review.md`). If it says the groups could not be checked, there is no reference yet: run `paddock outbox list`
-   later. Only after an explicit yes for this draft, run
-   `paddock outbox approve <id>@<hash8>` with the id and hash exactly as printed. For a no, run
-   `paddock outbox drop <id>`.
-5. If the command answers that something looks like a credential, rewrite without it and try once more; do not work
-   around the check. If it answers that sharing is off for this folder, tell the member and stop.
+4. It prints the draft as `<id>@<hash8>`, the channels it would go to and every sentence that would be shared. Show
+   that and ask (other channels: `review.md`). If the member is in no channel, say so first: the card would be seen by
+   them alone; offer to join one (`channels.md`). If the channels could not be checked, there is no reference yet: run
+   `paddock outbox list` later. After an explicit yes run `paddock outbox approve <id>@<hash8>` exactly as printed; for
+   a no, `paddock outbox drop <id>`.
+5. If it says something looks like a credential, rewrite without it and try once more; never work around the check.
+   If it says sharing is off for this folder or this card type, tell the member and stop (`settings.md`).

@@ -20,7 +20,7 @@
 - Outputs say only what happened to the member's own request, never anything about the other person's answer or
   whether they are waiting (a connection that does not exist, is not connected yet or ended in a decline all give
   the same sentence).
-- `paddock contact show`: the contact text the server shows only to members the member is connected with.
+- `paddock contact show`: the contact info the server shows only to members the member has a conversation with.
 """
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ import termios
 import time
 import uuid
 
+from ..wording import LOGIN_NEEDED, NEED_CONFIRMATION, NOTHING_SENT, not_typed, type_to_confirm
 from . import render, store
 
 TTY_PATH = "/dev/tty"
@@ -45,29 +46,24 @@ AGENT_ENV_MARKERS = ("CLAUDECODE", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID", "GEM
 # (environment variable, agent) whose value names the agent session; only its hash is sent (`session_ref`).
 SESSION_ENVS = (("CLAUDE_CODE_SESSION_ID", "claude_code"), ("CODEX_THREAD_ID", "codex"))
 NAMESPACE = uuid.UUID("5f0b8f6e-2c1d-4e8a-9b7c-3d6a1e4f9c20")
-RESPONSES = {"accept": ("accepted", ("수락", "accept")), "decline": ("declined", ("거절", "decline"))}
+RESPONSES = {"accept": ("accepted", ("accept",)), "decline": ("declined", ("decline",))}
 CONTACT_MAX = 200
 WORDS_MAX = 500
 MESSAGE_MAX = 2000
 PENDING_KEEP_SECONDS = 7 * 24 * 3600
-SAVE_WORDS = ("저장", "save")
-SEND_WORDS = ("보내기", "send")
-CLOSE_WORDS = ("닫기", "close")
+SAVE_WORDS = ("save",)
+SEND_WORDS = ("send",)
+CLOSE_WORDS = ("close",)
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-NEED_TERMINAL = ("이 명령은 멤버가 이 대화에서 직접 요청했을 때만 에이전트가 멤버의 말을 그대로 --said \"<멤버의 말>\"에 넣어 "
-                 "실행하거나, 멤버가 자기 터미널에서 직접 입력해요. 아무것도 보내지 않았어요. (Run by an agent only "
-                 "when the member asked for it in this conversation, with their exact words in --said; otherwise the "
-                 "member types it in their own terminal. Nothing was sent.)")
-EMPTY_MESSAGE = "보낼 메시지가 비어 있어요. 아무것도 보내지 않았어요."
-EMPTY_WORDS = ("--said가 비어 있어요. 멤버가 이 대화에서 한 말을 그대로 넣어야 해요. 아무것도 보내지 않았어요. "
-               "(--said must hold the member's own words from this conversation. Nothing was sent.)")
-RECORDED = "기록했어요."
-SENT = "보냈어요."
-CLOSED = "대화를 닫았어요. 이제 두 사람 모두 이 연결로 메시지를 보낼 수 없어요."
-NOT_AVAILABLE = ("이 연결로는 메시지를 주고받을 수 없어요. `paddock inbox`에서 연결된 항목의 명령을 확인해 주세요. "
-                 "아무것도 보내지 않았어요.")
-CONVERSATION_CLOSED = "이 대화는 닫혀 있어 보낼 수 없어요. 아무것도 보내지 않았어요."
-CONTACT_VISIBILITY = "이 문구는 소개를 서로 수락해 연결된 상대에게만 보여요. 프로필이나 다른 멤버에게는 보이지 않아요."
+EMPTY_MESSAGE = "The message is empty. Nothing was sent."
+EMPTY_WORDS = "--said must hold the member's own words from this conversation. Nothing was sent."
+RECORDED = "Recorded."
+SENT = "Sent."
+CLOSED = "Conversation closed. Neither of you can send to it any more."
+NOT_AVAILABLE = ("No conversation with that id. Use the id from the commands in `paddock inbox`. Nothing was sent.")
+CONVERSATION_CLOSED = "This conversation is closed. Nothing was sent."
+CONTACT_VISIBILITY = ("Your contact info is shown only to members you have a conversation with (both accepted the "
+                      "introduction), never on your profile or to other members.")
 
 
 def _p(*a) -> None:
@@ -75,22 +71,22 @@ def _p(*a) -> None:
 
 
 def register(sub) -> None:
-    i = sub.add_parser("inbox", allow_abbrev=False, help="your Paddock inbox (introductions, notes from the community manager, messages)")
+    i = sub.add_parser("inbox", allow_abbrev=False, help="your Paddock inbox: introductions, notes from the community manager, messages, channel notices")
     i.add_argument("--format", choices=["markdown", "json"], default="markdown")
     isub = i.add_subparsers(dest="inbox_cmd")
     said_help = ("the member's own words from this conversation asking for this, verbatim (lets their agent run it; "
                  "recorded with the request)")
-    r = isub.add_parser("respond", allow_abbrev=False, help="accept or decline an item (you at your terminal, or your agent with --said)")
+    r = isub.add_parser("respond", allow_abbrev=False, help="accept or decline an introduction (you at your terminal, or your agent with --said)")
     r.add_argument("item_id")
     r.add_argument("answer", choices=list(RESPONSES))
     r.add_argument("--said", help=said_help)
     r.add_argument("--session", help="the agent session reference (default: taken from the agent's environment)")
-    m = isub.add_parser("reply", allow_abbrev=False, help="send a message to a member you are connected with")
+    m = isub.add_parser("reply", allow_abbrev=False, help="send a message in a conversation")
     m.add_argument("connection_id")
     m.add_argument("text")
     m.add_argument("--said", help=said_help)
     m.add_argument("--session", help="the agent session reference (default: taken from the agent's environment)")
-    t = isub.add_parser("thread", allow_abbrev=False, help="show the conversation with a member you are connected with")
+    t = isub.add_parser("thread", allow_abbrev=False, help="show a conversation")
     t.add_argument("connection_id")
     t.add_argument("--format", choices=["markdown", "json"], default="markdown")
     cl = isub.add_parser("close", allow_abbrev=False, help="close a conversation: neither of you can send to it afterwards")
@@ -99,18 +95,17 @@ def register(sub) -> None:
     cl.add_argument("--session", help="the agent session reference (default: taken from the agent's environment)")
     i.set_defaults(func=cmd_inbox)
 
-    c = sub.add_parser("contact", allow_abbrev=False, help="your contact text, shown only to members you are connected with")
+    c = sub.add_parser("contact", allow_abbrev=False, help="your contact info, shown only to members you have a conversation with")
     csub = c.add_subparsers(dest="contact_cmd")
     cs = csub.add_parser("set", allow_abbrev=False, help="set it (you at your terminal, or your agent with --said)")
     cs.add_argument("text")
     cs.add_argument("--said", help=said_help)
-    csub.add_parser("show", allow_abbrev=False)
+    csub.add_parser("show", allow_abbrev=False, help="show it and who sees it")
     c.set_defaults(func=cmd_contact)
 
 
 def _login_hint(e) -> str | None:
-    return {"no_token": "로그인이 필요해요 (멤버가 터미널에서 `paddock login`).",
-            "unauthenticated": "서버가 로그인을 받지 않았어요 (멤버가 터미널에서 `paddock login`)."}.get(e.kind)
+    return LOGIN_NEEDED if e.kind in ("no_token", "unauthenticated") else None
 
 
 # --------------------------------------------------------------------------- inbox
@@ -129,7 +124,7 @@ def cmd_inbox(args) -> int:
         hint = _login_hint(e)
         doc = store.load()
         if hint or doc is None:
-            _p(hint or f"서버에 닿지 않아 인박스를 받지 못했어요 ({e.kind}). 나중에 다시 해 주세요.")
+            _p(hint or f"Could not get the inbox from the Paddock server ({e.kind}). Try again later.")
             return 1
         live, items, fetched_at = False, doc["items"], doc["fetched_at"]
     if args.format == "json":
@@ -198,22 +193,22 @@ def _quoted(text: str) -> str:
     return "\n".join(f"> {line}" if line else ">" for line in text.split("\n"))
 
 
-def _confirmed_at_terminal(shown: str, words: tuple[str, str], refused: str) -> bool:
+def _confirmed_at_terminal(shown: str, words: tuple[str, ...], refused: str) -> bool:
     """True when the member, at their own terminal, saw `shown` and typed one of `words` on `/dev/tty` (reply
-    and close without `--said`; the agent markers alone are not the rule). Otherwise says why (`NEED_TERMINAL` when
+    and close without `--said`; the agent markers alone are not the rule). Otherwise says why (`wording.NEED_CONFIRMATION` when
     this is not the member's terminal, else `refused`) and returns False."""
     term = open_terminal()
     if term is None:
-        _p(NEED_TERMINAL)
+        _p(NEED_CONFIRMATION)
         return False
     try:
         term.write(shown)
-        typed = term.ask(f"계속하려면 '{words[0]}' (또는 '{words[1]}')를 입력하세요. 다른 입력은 취소예요: ")
+        typed = term.ask(type_to_confirm(words[0]))
     finally:
         term.close()
     if typed in words:
         return True
-    _p(f"'{words[0]}'를 입력하지 않아 {refused}")
+    _p(not_typed(words[0], refused))
     return False
 
 
@@ -247,10 +242,10 @@ def check_words(raw: str) -> tuple[str | None, str | None]:
     if not words:
         return None, EMPTY_WORDS
     if len(words) > WORDS_MAX:
-        return None, (f"--said는 {WORDS_MAX}자까지예요 (지금 {len(words)}자). 멤버가 이 요청을 말한 문장만 그대로 넣어 "
-                      "주세요. 아무것도 보내지 않았어요.")
+        return None, (f"--said takes up to {WORDS_MAX} characters (now {len(words)}): only the member's sentence "
+                      "asking for this, verbatim. Nothing was sent.")
     if secrets.scan(words):
-        return None, "--said에 비밀 값처럼 보이는 것이 있어 아무것도 보내지 않았어요."
+        return None, "Something in --said looks like a secret value. Nothing was sent."
     return words, None
 
 
@@ -268,7 +263,7 @@ def cmd_respond(args) -> int:
         return _respond(args.item_id, response, None, words, session_ref(args))
     term = open_terminal()
     if term is None:
-        _p(NEED_TERMINAL)
+        _p(NEED_CONFIRMATION)
         return 2
     try:
         return _respond(args.item_id, response, term, None, None)
@@ -283,22 +278,21 @@ def _respond(item_id: str, response: str, term: Terminal | None, words: str | No
     try:
         items = fetch.get(api)
     except ApiError as e:
-        _p(_login_hint(e) or f"서버에 닿지 않아 아무것도 기록하지 않았어요 ({e.kind}). 나중에 다시 해 주세요.")
+        _p(_login_hint(e) or f"Could not reach the Paddock server ({e.kind}). Nothing was recorded. Try again later.")
         return 1
     item = next((i for i in items if i["id"] == item_id), None)
     if item is not None and not item["respondable"] and item["status"] == "answered":
-        _p("이 항목은 이미 응답이 기록돼 있어요.")
+        _p("This item already has an answer.")
         return 1
     if item is None or not item["respondable"]:
-        _p("응답할 수 있는 인박스 항목이 아니에요. `paddock inbox`로 id를 확인해 주세요. 아무것도 기록하지 않았어요.")
+        _p("No inbox item with that id can be answered. Check the id with `paddock inbox`. Nothing was recorded.")
         return 1
     if term is not None:
         confirm = RESPONSES["accept" if response == "accepted" else "decline"][1]
-        term.write(f"\n응답할 항목: {item['title'] or item['id']}\n")
-        typed = term.ask(f"{'수락' if response == 'accepted' else '거절'}하려면 '{confirm[0]}' (또는 '{confirm[1]}')를 "
-                         "입력하세요. 다른 입력은 취소예요: ")
+        term.write(f"\nInbox item: {item['title'] or item['id']}\n")
+        typed = term.ask(type_to_confirm(confirm[0]))
         if typed not in confirm:
-            _p(f"'{confirm[0]}'를 입력하지 않아 아무것도 기록하지 않았어요.")
+            _p(not_typed(confirm[0], "Nothing was recorded."))
             return 2
     try:
         api.respond(item["id"], response, idempotency_key(item["id"], response),
@@ -306,11 +300,11 @@ def _respond(item_id: str, response: str, term: Terminal | None, words: str | No
                     member_words=words, session_ref=ref)
     except ApiError as e:
         if e.kind == "conflict":
-            _p("이 항목에는 응답할 수 없어요(이미 응답했거나 응답하는 항목이 아니에요).")
+            _p("This item cannot be answered (already answered, or not an item that takes an answer).")
         elif e.kind == "unknown_result":
-            _p("기록됐는지 확인하지 못했어요. 같은 명령을 다시 실행하면 한 번만 기록돼요.")
+            _p("Not known whether it was recorded. Running the same command again records it only once.")
         else:
-            _p(_login_hint(e) or f"기록하지 못했어요 ({e.kind}). 나중에 같은 명령으로 다시 해 주세요.")
+            _p(_login_hint(e) or f"Not recorded ({e.kind}). Run the same command again later.")
         return 1
     _p(RECORDED)
     return 0
@@ -322,7 +316,7 @@ def _connection(raw: str) -> str | None:
     cid = (raw or "").strip().lower()
     if _UUID.match(cid):
         return cid
-    _p("연결 id가 아니에요. `paddock inbox`의 메시지 명령에 있는 id를 써 주세요. 아무것도 보내지 않았어요.")
+    _p("Not a conversation id. Use the id from the message commands in `paddock inbox`. Nothing was sent.")
     return None
 
 
@@ -363,10 +357,11 @@ def cmd_reply(args) -> int:
         _p(EMPTY_MESSAGE)
         return 2
     if len(text) > MESSAGE_MAX:
-        _p(f"메시지는 {MESSAGE_MAX}자까지예요 (지금 {len(text)}자). 아무것도 보내지 않았어요.")
+        _p(f"A message takes up to {MESSAGE_MAX} characters (now {len(text)}). Nothing was sent.")
         return 2
     if secrets.scan(text):
-        _p("메시지에 비밀 값처럼 보이는 것이 있어 보내지 않았어요. 키·토큰·비밀번호는 빼고 다시 써 주세요.")
+        _p("Something in the message looks like a secret value. Nothing was sent. Leave out keys, tokens and "
+           "passwords and try again.")
         return 2
     words = None
     if getattr(args, "said", None) is not None:
@@ -374,7 +369,7 @@ def cmd_reply(args) -> int:
         if words is None:
             _p(why)
             return 2
-    elif not _confirmed_at_terminal(f"\n보낼 메시지:\n{_quoted(text)}\n", SEND_WORDS, "아무것도 보내지 않았어요."):
+    elif not _confirmed_at_terminal(f"\nMessage to send:\n{_quoted(text)}\n", SEND_WORDS, NOTHING_SENT):
         return 2
     now = time.time()
     slot, key = _pending_key(cid, text, now)
@@ -384,17 +379,18 @@ def cmd_reply(args) -> int:
     except ApiError as e:
         if e.kind == "unknown_result":
             _pending_set(slot, key, now)
-            _p("보내졌는지 확인하지 못했어요. 같은 명령을 다시 실행하면 한 번만 보내져요.")
+            _p("Not known whether it was sent. Running the same command again sends it only once.")
         elif e.kind == "not_found":
             _p(NOT_AVAILABLE)
         elif e.kind == "conflict":
             _p(CONVERSATION_CLOSED)
         elif e.kind == "rate_limited":
-            _p("오늘 보낼 수 있는 메시지 수를 다 썼어요. 내일 다시 보내 주세요. 아무것도 보내지 않았어요.")
+            _p("You have used today's messages. Send it tomorrow. Nothing was sent.")
         elif e.kind == "invalid" and "secret" in f"{e.code} {e.reason}":
-            _p("서버가 비밀 값처럼 보이는 것을 찾아 보내지 않았어요. 키·토큰·비밀번호는 빼고 다시 써 주세요.")
+            _p("The server found something that looks like a secret value. Nothing was sent. Leave out keys, tokens "
+               "and passwords and try again.")
         else:
-            _p(_login_hint(e) or f"보내지 못했어요 ({e.kind}). 나중에 같은 명령으로 다시 해 주세요.")
+            _p(_login_hint(e) or f"Not sent ({e.kind}). Run the same command again later.")
         return 1
     _pending_set(slot, None, now)
     _p(SENT)
@@ -412,7 +408,7 @@ def cmd_thread(args) -> int:
         if e.kind == "not_found":
             _p(NOT_AVAILABLE)
         else:
-            _p(_login_hint(e) or f"서버에 닿지 않아 대화를 받지 못했어요 ({e.kind}). 나중에 다시 해 주세요.")
+            _p(_login_hint(e) or f"Could not get the conversation from the Paddock server ({e.kind}). Try again later.")
         return 1
     if getattr(args, "format", "markdown") == "json":
         _p(json.dumps(render.thread_json(thread), ensure_ascii=False, indent=2))
@@ -432,8 +428,8 @@ def cmd_close(args) -> int:
         if words is None:
             _p(why)
             return 2
-    elif not _confirmed_at_terminal("\n이 대화를 닫으면 두 사람 모두 이 연결로 메시지를 보낼 수 없어요.\n", CLOSE_WORDS,
-                                    "대화를 닫지 않았어요."):
+    elif not _confirmed_at_terminal("\nClose this conversation: neither of you can send to it afterwards.\n",
+                                    CLOSE_WORDS, "The conversation was not closed."):
         return 2
     try:
         Api().close_connection(cid, source_agent=source_agent() if words is not None else "manual",
@@ -442,11 +438,11 @@ def cmd_close(args) -> int:
         if e.kind == "not_found":
             _p(NOT_AVAILABLE)
         elif e.kind == "unknown_result":
-            _p("닫혔는지 확인하지 못했어요. 같은 명령을 다시 실행해 주세요.")
+            _p("Not known whether it was closed. Run the same command again.")
         elif e.kind == "invalid" and "secret" in f"{e.code} {e.reason}":
-            _p("서버가 --said에서 비밀 값처럼 보이는 것을 찾아 닫지 않았어요.")
+            _p("The server found something in --said that looks like a secret value. The conversation was not closed.")
         else:
-            _p(_login_hint(e) or f"닫지 못했어요 ({e.kind}). 나중에 다시 해 주세요.")
+            _p(_login_hint(e) or f"Not closed ({e.kind}). Try again later.")
         return 1
     _p(CLOSED)
     return 0
@@ -459,11 +455,11 @@ def check_contact(text: str) -> tuple[str | None, str | None]:
     from ..local import secrets
     clean = store.clean(text, 10_000)
     if not clean:
-        return None, "연락 문구가 비어 있어요."
+        return None, "The contact info is empty."
     if len(clean) > CONTACT_MAX:
-        return None, f"연락 문구는 {CONTACT_MAX}자까지예요 (지금 {len(clean)}자)."
+        return None, f"Contact info takes up to {CONTACT_MAX} characters (now {len(clean)})."
     if secrets.scan(clean):
-        return None, "비밀 값처럼 보이는 것이 있어 저장하지 않았어요. 연락 방법만 적어 주세요."
+        return None, "Something looks like a secret value, so it was not saved. Write only how to reach you."
     return clean, None
 
 
@@ -486,31 +482,30 @@ def cmd_contact(args) -> int:
                 agent = "manual"
                 term = open_terminal()
                 if term is None:
-                    _p(NEED_TERMINAL)
+                    _p(NEED_CONFIRMATION)
                     return 2
                 try:
-                    term.write(f"\n저장할 연락 문구: {text}\n{CONTACT_VISIBILITY}\n")
-                    typed = term.ask(f"저장하려면 '{SAVE_WORDS[0]}' (또는 '{SAVE_WORDS[1]}')를 입력하세요. "
-                                     "다른 입력은 취소예요: ")
+                    term.write(f"\nContact info to save: {text}\n{CONTACT_VISIBILITY}\n")
+                    typed = term.ask(type_to_confirm(SAVE_WORDS[0]))
                 finally:
                     term.close()
                 if typed not in SAVE_WORDS:
-                    _p(f"'{SAVE_WORDS[0]}'를 입력하지 않아 아무것도 저장하지 않았어요.")
+                    _p(not_typed(SAVE_WORDS[0], "Nothing was saved."))
                     return 2
             doc = Api().set_contact(text, source_agent=agent)
-            _p(f"연락 문구를 저장했어요: {store.clean(doc.get('contact_text'), CONTACT_MAX) or text}")
+            _p(f"Contact info saved: {store.clean(doc.get('contact_text'), CONTACT_MAX) or text}")
             _p(CONTACT_VISIBILITY)
             return 0
         me = Api().me()
         current = store.clean(me.get("contact_text"), CONTACT_MAX)
-        _p(f"연락 문구: {current}" if current else
-           "연락 문구가 아직 없어요. 멤버가 정해 달라고 하면 `paddock contact set \"<연락 방법>\" --said \"<멤버의 말>\"`로 "
-           "정할 수 있어요.")
+        _p(f"Contact info: {current}" if current else
+           "No contact info yet. When the member asks: `paddock contact set \"<how to reach them>\" --said "
+           "\"<the member's words>\"`.")
         _p(CONTACT_VISIBILITY)
         return 0
     except ApiError as e:
         if e.kind == "invalid":
-            _p(f"서버가 이 문구를 받지 않았어요 ({e.reason or e.code or 'invalid'}).")
+            _p(f"The server refused this contact info ({e.reason or e.code or 'invalid'}).")
         else:
-            _p(_login_hint(e) or f"서버에 닿지 않았어요 ({e.kind}). 나중에 다시 해 주세요.")
+            _p(_login_hint(e) or f"Could not reach the Paddock server ({e.kind}). Try again later.")
         return 1

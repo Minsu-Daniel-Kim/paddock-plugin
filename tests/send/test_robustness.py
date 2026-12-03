@@ -5,7 +5,7 @@ import time
 import pytest
 
 from fixtures.sessions import approve_without_sending, good_batch, queue_request, write_claude
-from paddock_member import api, cli
+from paddock_member import api, cli, wording
 from paddock_member.collector import pipeline as collector
 from paddock_member.collector import switches
 from paddock_member.outbox import send, store
@@ -109,7 +109,7 @@ def test_MBR_04_401_stops_and_doctor_shows(env, server, capsys):
     capsys.readouterr()
     cli.main(["doctor"])
     out = capsys.readouterr().out
-    assert "로그인 필요" in out and "unauthenticated" in out
+    assert f"Login: {wording.LOGIN_NEEDED}" in out and "last sending stopped (unauthenticated" in out
 
 
 def test_MBR_04_two_at_once_one_works(env, server):

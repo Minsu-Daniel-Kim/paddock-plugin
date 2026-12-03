@@ -1,21 +1,27 @@
 """`paddock login` and `paddock logout`.
 
 login (the Paddock server's login, `device.py`):
-1. The data notice v2 (`notice.NOTICE_TEXT`) is accepted first; without that no request is made. Two ways:
-   - the member runs `paddock login` at their own terminal: the notice is shown on the terminal (`TTY_PATH`) and they
-     type `동의` there (`terminal`);
-   - their agent runs it (an agent's tool shell has no terminal): `paddock login --show-notice` prints the full notice
-     and its digest, the agent shows the member that text unchanged, and when the member agrees in the conversation
-     runs `paddock login --notice-digest <digest> --said "<the member's words>"` (`member_words`). A digest that is
-     not this notice's, or one of the two options alone, starts nothing.
+1. The data notice v3 (`notice.NOTICE_SUMMARY` and `notice.NOTICE_FULL`) is accepted first; without that no request
+   is made. Two ways:
+   - the member runs `paddock login` at their own terminal: the summary is shown on the terminal (`TTY_PATH`), `full`
+     shows the full notice, and they type `agree` there (`terminal`);
+   - their agent runs it (an agent's tool shell has no terminal): `paddock login --show-notice` prints the summary and
+     the digest (`--full` the full notice), the agent shows the member that text unchanged, and when the member agrees
+     in the conversation
+     runs `paddock login --notice-digest <digest> --said-stdin` with the member's words on standard input through a
+     quoted heredoc (`member_words`; `--said` still takes them as an argument). A digest that is not this notice's,
+     or the digest or the words alone, starts nothing. Invite links and codes, Paddock tokens and secret-looking
+     values in the words are replaced before they are kept or sent (`groups.confirm.redact_words`).
 2. `device.start`: the server's code and URL are shown (the browser opens for an `https` URL) and the login is
    awaited; at a terminal until the code expires, without one the run ends right away and `paddock login --continue`
    waits (about 100 seconds per run, `--wait`).
-3. On success the token is in the Keychain only and `consent.json` records notice version 2.
+3. On success the token is in the Keychain only and `consent.json` records notice version 3.
 
-The operator-issued token path stays for the move to logins (`--token-stdin`: one line of standard input;
-`--paste-token`: a hidden prompt on the terminal), after `동의` on the terminal. A token is never taken from an
-argument: one given as an argument is refused without being repeated.
+The first `paddock setup` asks once for the notice and the setup together and logs in through `words_consent` and
+`device.start` with the same words (install/commands.py).
+
+`paddock login` is the only way in: a token is never taken from an argument or from standard input. One given as an
+argument is refused without being repeated, and nothing is sent.
 
 logout: `POST /v1/auth/logout` (the server revokes this Mac's token), then the Keychain item, the login in progress
 and the local Paddock inbox files are removed. When the server cannot be reached, the Keychain item is removed anyway
@@ -30,19 +36,16 @@ from __future__ import annotations
 import argparse
 import errno
 import os
+import secrets
 import sys
-import termios
 from collections.abc import Callable
 
 from paddock_member.auth import keychain
-from paddock_member.auth.consent import write_consent
-from paddock_member.auth.notice import CONSENT_WORD, NOTICE_DIGEST, NOTICE_TEXT, NOTICE_VERSION
+from paddock_member.auth.notice import CONSENT_WORD, FULL_WORD, NOTICE_DIGEST, NOTICE_FULL, NOTICE_SUMMARY
 
-__all__ = ["TTY_PATH", "Tty", "login", "logout", "member_terminal", "open_tty", "register"]
+__all__ = ["TTY_PATH", "Tty", "logout", "member_terminal", "open_tty", "register", "words_consent"]
 
 TTY_PATH = "/dev/tty"
-OPERATOR_TOKEN_CONSENT_NOTE = ("paddock login: 안내 v2 동의는 이 Mac에만 기록했어요. 서버의 동의 기록은 다음 `paddock login` 때 "
-                               "남아요.")
 # The agents' tool-shell markers of the inbox commands, plus Gemini CLI's documented one: its `run_shell_command` sets
 # `GEMINI_CLI=1` in the command's environment (geminicli.com/docs/tools/shell, "Environment variables"). Antigravity
 # documents no such variable; there only the missing terminal applies.
@@ -70,20 +73,6 @@ class Tty:
             if not byte or byte == b"\n":
                 return chunks.decode("utf-8", "replace").rstrip("\r")
             chunks += byte
-
-    def read_hidden(self, prompt: str) -> str:
-        """One line with echo off (restored afterwards, also on error). Echo goes off (and input typed ahead is
-        discarded) before the prompt is shown, so nothing typed after the prompt is ever echoed or lost."""
-        old = termios.tcgetattr(self.fd)
-        new = termios.tcgetattr(self.fd)
-        new[3] &= ~termios.ECHO
-        termios.tcsetattr(self.fd, termios.TCSAFLUSH, new)
-        try:
-            self.write(prompt)
-            return self.readline()
-        finally:
-            termios.tcsetattr(self.fd, termios.TCSAFLUSH, old)
-            self.write("\n")
 
     def close(self) -> None:
         os.close(self.fd)
@@ -120,83 +109,82 @@ def _say(text: str) -> None:
     print(text, file=sys.stderr)
 
 
-# ------------------------------------------------------------------------------------- operator-issued token
-
-
-def login(origin: str, *, token_stdin: bool = False) -> int:
-    """The operator-issued token path: notice and `동의` on the terminal, then the token from standard input or a
-    hidden prompt, into the Keychain."""
-    tty = open_tty()
-    if tty is None:
-        _say("paddock login: 터미널에서만 로그인할 수 있습니다. 아무것도 저장하지 않았습니다.")
-        return 1
-    try:
-        tty.write(NOTICE_TEXT + "> ")
-        if tty.readline().strip() != CONSENT_WORD:
-            _say("paddock login: 동의하지 않아 아무것도 저장하지 않았습니다.")
-            return 1
-        if token_stdin:
-            token = sys.stdin.readline().strip()
-        else:
-            token = tty.read_hidden("token (화면에 보이지 않습니다): ").strip()
-        if not keychain.valid_token(token):
-            _say("paddock login: token 모양이 아닙니다(pdt_로 시작). 아무것도 저장하지 않았습니다.")
-            return 1
-        if keychain.read(origin) is not None:
-            tty.write("이미 로그인되어 있습니다. token을 바꾸면 전에 승인한 초안은 다시 승인해야 보내집니다.\n"
-                      "바꿀까요? [y/N] ")
-            if tty.readline().strip().lower() not in ("y", "yes"):
-                _say("paddock login: 그대로 두었습니다.")
-                return 1
-        keychain.store(origin, token)
-        write_consent(NOTICE_VERSION, origin, "terminal")
-    except keychain.KeychainError as exc:
-        _say(f"paddock login: Keychain에 저장하지 못했습니다 ({exc}).")
-        return 1
-    finally:
-        tty.close()
-    _say("paddock login: 로그인했습니다. token은 Keychain에만 있습니다. token을 받은 메시지는 지워 주세요.")
-    _say(OPERATOR_TOKEN_CONSENT_NOTE)
-    return 0
-
-
 # ------------------------------------------------------------------------------------------ server login
 
 
-def show_notice() -> int:
-    """`--show-notice`: the notice exactly as the member must see it, then its digest (stdout); how to go on (stderr).
-    No request."""
-    sys.stdout.write(NOTICE_TEXT)
+REPLY_END = "PADDOCK_REPLY"
+"""Prefix of the heredoc delimiter `--show-notice` prints (`PADDOCK_REPLY_<random>`); words holding it are refused."""
+WORDS_STDIN_MAX = 10_000
+
+
+def login_command(end: str | None = None) -> str:
+    """The command an agent runs with the member's words: on standard input through a quoted heredoc whose delimiter
+    is random, so the shell changes nothing in the words and they never become an argument."""
+    end = end or f"{REPLY_END}_{secrets.token_hex(6).upper()}"
+    return f"paddock login --notice-digest {NOTICE_DIGEST} --said-stdin <<'{end}'\n{WORDS_PLACEHOLDER}\n{end}"
+
+
+WORDS_PLACEHOLDER = "(the member's words, verbatim)"
+AGENT_NEXT = ("Agent: show the notice above to the member exactly as printed (the full notice, if they ask: "
+              "`paddock login --show-notice --full`). When they agree in this conversation, run this with their exact "
+              "words in place of the bracketed line:")
+
+
+def show_notice(full: bool = False) -> int:
+    """`--show-notice`: the summary (`--full`: the full notice) exactly as the member must see it, then the digest that
+    covers both (stdout); how to go on (stderr). No request."""
+    sys.stdout.write(NOTICE_FULL if full else NOTICE_SUMMARY)
     sys.stdout.write(f"\nnotice_digest: {NOTICE_DIGEST}\n")
     sys.stdout.flush()
-    _say("에이전트에게: 위 안내 전문을 줄이거나 바꾸지 말고 그대로 멤버에게 보여 주세요. 멤버가 이 대화에서 동의하면 그 말을 "
-         f"그대로 넣어 실행하세요: paddock login --notice-digest {NOTICE_DIGEST} --said \"<멤버의 말 그대로>\" "
-         "(Show the full notice above to the member unchanged; when they agree in this conversation, run the command "
-         "with their exact words.)")
+    _say(AGENT_NEXT + "\n" + login_command())
     return 0
 
 
-NEED_CONSENT = ("paddock login: 데이터 안내에 동의해야 로그인할 수 있어요. 멤버가 자기 터미널에서 `paddock login`을 실행하거나, "
-                "에이전트가 `paddock login --show-notice`의 안내 전문을 그대로 보이고 멤버가 동의한 말을 넣어 "
-                "`paddock login --notice-digest <digest> --said \"<멤버의 말>\"`로 실행해요. 서버에 아무것도 보내지 "
-                "않았어요.")
+TTY_PROMPT = f'Type "{CONSENT_WORD}" to accept, or "{FULL_WORD}" to read the full notice first.\n> '
 
 
-def _words_consent(args: argparse.Namespace) -> tuple[object | None, str | None]:
-    """(Consent, None) for `--notice-digest` + `--said`, or (None, why). No request either way."""
+def terminal_consent(tty: Tty) -> bool:
+    """The summary on the member's own terminal; `full` shows the full notice; True only for `agree`."""
+    tty.write(NOTICE_SUMMARY + TTY_PROMPT)
+    answer = tty.readline().strip().casefold()
+    if answer == FULL_WORD:
+        tty.write(NOTICE_FULL + "> ")
+        answer = tty.readline().strip().casefold()
+    return answer == CONSENT_WORD
+
+
+NEED_CONSENT = ("paddock login: the member accepts the data notice first. Agent: run `paddock login --show-notice`, show "
+                "it unchanged, and run the command it prints with the member's own words. At their own terminal the "
+                "member runs `paddock login`. Nothing was sent.")
+
+
+def words_consent(said: str | None, digest: str | None, args: argparse.Namespace | None = None,
+                  prefix: str = "paddock login") -> tuple[object | None, str | None]:
+    """(Consent, None) for the member's words and the digest of the notice they were shown, or (None, why). No request
+    either way. `paddock setup` (first install) checks the digest itself and passes this notice's own."""
     from paddock_member.auth.device import Consent
+    from paddock_member.groups.confirm import redact_words
     from paddock_member.inbox.commands import check_words, session_ref
 
-    if args.said is None or args.notice_digest is None:
-        return None, ("paddock login: --notice-digest(`paddock login --show-notice`가 준 값)와 --said(안내를 본 멤버가 "
-                      "동의한 말 그대로)는 함께 줘야 해요. 서버에 아무것도 보내지 않았어요.")
-    if args.notice_digest != NOTICE_DIGEST:
-        return None, ("paddock login: --notice-digest가 지금 안내와 달라요. `paddock login --show-notice`의 안내 전문을 "
-                      "다시 그대로 보이고 멤버의 동의를 받아 주세요. 서버에 아무것도 보내지 않았어요.")
-    words, why = check_words(args.said)
+    nothing = " Nothing was sent."
+    if said is None or digest is None:
+        return None, (f"{prefix}: --notice-digest (from `paddock login --show-notice`) and the member's words "
+                      "(--said or --said-stdin) go together." + nothing)
+    if digest != NOTICE_DIGEST:
+        return None, (f"{prefix}: --notice-digest is not the current notice's. Show `paddock login --show-notice` to "
+                      "the member again, unchanged, and ask again." + nothing)
+    if REPLY_END.casefold() in said.casefold():
+        return None, (f"{prefix}: the member's words contain {REPLY_END} (the end-of-input marker). Pass only what "
+                      "the member said." + nothing)
+    if WORDS_PLACEHOLDER.casefold() in said.casefold():
+        return None, f"{prefix}: that is the placeholder line, not the member's words." + nothing
+    words, why = check_words(said)
     if words is None:
-        return None, f"paddock login: {why}"
-    return Consent("member_words", words, session_ref(args), NOTICE_DIGEST), None
+        return None, f"{prefix}: {why}"
+    words = redact_words(words, 0)                  # no invite link or code, token or secret is kept or sent
+    if not words.strip():
+        return None, f"{prefix}: the member's words are empty." + nothing
+    return Consent("member_words", words, session_ref(args) if args is not None else None, NOTICE_DIGEST), None
 
 
 def _server_login(args: argparse.Namespace) -> int:
@@ -209,16 +197,16 @@ def _server_login(args: argparse.Namespace) -> int:
     if args.label is not None:
         label, why = device.check_label(args.label)
         if label is None:
-            _say(f"paddock login: {why} 서버에 아무것도 보내지 않았어요.")
+            _say(f"paddock login: {why} Nothing was sent.")
             return 2
     if args.continue_:
         if args.said is not None or args.notice_digest is not None or args.label is not None:
-            _say("paddock login --continue: 동의는 시작할 때 받았어요. --continue는 --wait 말고 다른 옵션 없이 실행하세요.")
+            _say("paddock login --continue: consent was given when the login started; run --continue with no option but --wait.")
             return 2
         try:
             api = api_mod.Api()
         except api_mod.ApiError as e:
-            _say(f"paddock login: 서버 주소를 쓸 수 없어요 ({e.kind}).")
+            _say(f"paddock login: the server address cannot be used ({e.kind}).")
             return 1
         tty = member_terminal()
         try:
@@ -229,7 +217,7 @@ def _server_login(args: argparse.Namespace) -> int:
                 tty.close()
     tty = None
     if args.said is not None or args.notice_digest is not None:
-        consent, why = _words_consent(args)
+        consent, why = words_consent(args.said, args.notice_digest, args)
         if consent is None:
             _say(why or NEED_CONSENT)
             return 2
@@ -238,17 +226,16 @@ def _server_login(args: argparse.Namespace) -> int:
         if tty is None:
             _say(NEED_CONSENT)
             return 2
-        tty.write(NOTICE_TEXT + "> ")
-        if tty.readline().strip() != CONSENT_WORD:
+        if not terminal_consent(tty):
             tty.close()
-            _say("paddock login: 동의하지 않아 아무것도 저장하지 않았어요. 서버에 아무것도 보내지 않았어요.")
+            _say("paddock login: not accepted, so nothing was saved and nothing was sent.")
             return 1
         consent = device.Consent("terminal")
     try:
         try:
             api = api_mod.Api()
         except api_mod.ApiError as e:
-            _say(f"paddock login: 서버 주소를 쓸 수 없어요 ({e.kind}).")
+            _say(f"paddock login: the server address cannot be used ({e.kind}).")
             return 1
         if wait is None:
             wait = None if tty is not None else 0
@@ -260,7 +247,7 @@ def _server_login(args: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------------------------------------------- logout
 
-REVOKE_FAILED = "서버 회수에 실패했어요: paddock devices로 다시 회수하세요"
+REVOKE_FAILED = "the server could not revoke it: revoke it again with `paddock devices`"
 
 
 def logout(origin: str | None = None) -> int:
@@ -275,7 +262,7 @@ def logout(origin: str | None = None) -> int:
         api = api_mod.Api()
     except api_mod.ApiError as e:
         if origin is None:
-            _say(f"paddock logout: 서버 주소를 쓸 수 없어요 ({e.kind}).")
+            _say(f"paddock logout: the server address cannot be used ({e.kind}).")
             return 1
         api = None
     origin = origin or api.origin
@@ -296,16 +283,16 @@ def logout(origin: str | None = None) -> int:
     try:
         keychain.delete(origin)
     except keychain.KeychainError as exc:
-        _say(f"paddock logout: Keychain에서 지우지 못했어요 ({exc}).")
+        _say(f"paddock logout: could not remove it from the Keychain ({exc}).")
         return 1
     _clear_inbox()
     if not had:
-        _say("paddock logout: Keychain에 token이 없어요.")
+        _say("paddock logout: no token in the Keychain.")
         return 0
     if not revoked:
-        _say(f"paddock logout: Keychain의 token을 지웠어요. {REVOKE_FAILED}")
+        _say(f"paddock logout: removed the token from the Keychain, but {REVOKE_FAILED}.")
         return 1
-    _say("paddock logout: 서버에서 이 Mac의 token을 회수하고 Keychain에서 지웠어요.")
+    _say("paddock logout: the server revoked this Mac's token and it is removed from the Keychain.")
     return 0
 
 
@@ -330,49 +317,50 @@ def _resolve(origin: OriginSource | None) -> str:
 def register(subparsers: argparse._SubParsersAction, origin: OriginSource | None = None) -> None:  # type: ignore[type-arg]
     """Add `login` and `logout`; each sets `func(args) -> int` (the exit code).
 
-    `origin` is the API origin whose host names the Keychain item of the operator-issued token path and of `logout`;
-    by default `paddock_member.api.api_origin()`. The server login always uses `paddock_member.api.Api().origin`, and
-    `logout` asks the server only for that origin's token."""
+    `origin` is the API origin whose host names the Keychain item `logout` removes; by default
+    `paddock_member.api.api_origin()`. The server login always uses `paddock_member.api.Api().origin`, and `logout`
+    asks the server only for that origin's token."""
     p_login = subparsers.add_parser(
-        "login", help="데이터 안내에 동의하고 Paddock에 로그인합니다(token은 Keychain에만).",
-        usage="paddock login [--continue] [--show-notice] [--notice-digest D --said \"...\"] [--wait SECONDS]")
+        "login", help="accept the data notice and log in to Paddock (the token stays in the Keychain)",
+        usage="paddock login [--continue] [--show-notice [--full]] [--notice-digest D --said-stdin] [--wait SECONDS]")
     p_login.add_argument("--continue", dest="continue_", action="store_true",
-                         help="시작한 로그인을 이어서 기다립니다(브라우저에서 승인한 뒤).")
+                         help="keep waiting for the login already started (while the member signs in in the browser)")
     p_login.add_argument("--show-notice", action="store_true",
-                         help="데이터 안내 전문과 notice_digest를 보입니다(에이전트가 멤버에게 그대로 보일 것).")
-    p_login.add_argument("--notice-digest", help="멤버에게 보인 안내의 notice_digest (--show-notice).")
-    p_login.add_argument("--said", help="안내를 본 멤버가 이 대화에서 동의한 말 그대로 (에이전트가 실행할 때).")
+                         help="print the data notice summary and its notice_digest (show it to the member unchanged)")
+    p_login.add_argument("--full", action="store_true", help="with --show-notice: print the full data notice")
+    p_login.add_argument("--notice-digest", help="the notice_digest of the notice shown to the member (--show-notice)")
+    p_login.add_argument("--said", help="the member's own words agreeing in this conversation (when their agent runs it)")
+    p_login.add_argument("--said-stdin", action="store_true",
+                         help="read the member's words from standard input (the heredoc --show-notice prints)")
     p_login.add_argument("--session", help="agent session reference (default: from the agent's environment)")
-    p_login.add_argument("--label", help="이 Mac의 기기 이름 (paddock devices에 보임, 40자까지). "
-                                         "없으면 'Mac (paddock <버전>) <임의 4자>'.")
-    p_login.add_argument("--wait", type=int, help="이번 실행에서 승인을 기다릴 최대 초 (0이면 기다리지 않음).")
-    p_login.add_argument("--token-stdin", action="store_true",
-                         help="운영자가 준 token을 표준 입력 한 줄로 받습니다(이행 기간).")
-    p_login.add_argument("--paste-token", action="store_true",
-                         help="운영자가 준 token을 숨김 입력으로 받습니다(이행 기간).")
+    p_login.add_argument("--label", help="this Mac's device name in `paddock devices` (up to 40 characters; default "
+                                         "'Mac (paddock <version>) <4 random characters>')")
+    p_login.add_argument("--wait", type=int, help="seconds to wait for the sign-in in this run (0: do not wait)")
     # A token given as an argument is caught here and refused without echoing it (argparse would repeat it).
     p_login.add_argument("--token", nargs="?", const="", default=None, help=argparse.SUPPRESS)
     p_login.add_argument("extra", nargs="*", help=argparse.SUPPRESS)
 
     def run_login(args: argparse.Namespace) -> int:
         if args.token is not None or args.extra:
-            _say("paddock login: token은 인자로 받지 않습니다. `paddock login`으로 로그인하거나, 운영자가 준 token은 "
-                 "`paddock login --paste-token`(숨김 입력)이나 `paddock login --token-stdin`으로 넣으세요. "
-                 "아무것도 저장하지 않았습니다.")
+            _say("paddock login: a token is never taken as an argument; log in with `paddock login`. Nothing was "
+                 "saved and nothing was sent.")
+            return 2
+        if args.full and not args.show_notice:
+            _say("paddock login: --full goes with --show-notice. Nothing was sent.")
             return 2
         if args.show_notice:
-            return show_notice()
-        if args.token_stdin or args.paste_token:
-            if args.continue_ or args.said is not None or args.notice_digest is not None or args.label is not None:
-                _say("paddock login: 운영자 token 경로는 터미널 동의로만 씁니다. 아무것도 저장하지 않았습니다.")
+            return show_notice(full=args.full)
+        if args.said_stdin:
+            if args.said is not None or args.continue_:
+                _say("paddock login: --said-stdin does not go with --said or --continue. Nothing was sent.")
                 return 2
-            return login(_resolve(origin), token_stdin=args.token_stdin)
+            args.said = sys.stdin.read(WORDS_STDIN_MAX + 1).rstrip("\n")
         try:
             return _server_login(args)
         except KeyboardInterrupt:
-            _say("paddock login: 멈췄어요. 시작한 로그인이 있으면 `paddock login --continue`로 이어서 기다릴 수 있어요.")
+            _say("paddock login: stopped. A login already started can be awaited with `paddock login --continue`.")
             return 130
 
     p_login.set_defaults(func=run_login)
-    p_logout = subparsers.add_parser("logout", help="서버에서 이 Mac의 token을 회수하고 Keychain에서 지웁니다.")
+    p_logout = subparsers.add_parser("logout", help="revoke this Mac's token on the server and remove it from the Keychain")
     p_logout.set_defaults(func=lambda args: logout(None if origin is None else _resolve(origin)))

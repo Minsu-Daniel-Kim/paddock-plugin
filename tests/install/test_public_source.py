@@ -6,7 +6,7 @@ import pathlib
 import re
 
 from paddock_member import config as member_config
-from paddock_member.auth import login, notice
+from paddock_member.auth import device, notice
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "paddock_member"
@@ -33,8 +33,11 @@ INTERNAL_REFERENCE = re.compile(
 def test_no_internal_doc_ids_in_src_comments():
     files = [*SRC.rglob("*.py"), *(f for f in PLUGIN.rglob("*") if f.is_file() and f.suffix in (".md", ".json", ""))]
     assert len(files) > 40
+    def text(f):     # the approved notice is kept verbatim; its contact link names the repository owner
+        t = f.read_text(encoding="utf-8")
+        return t.replace(notice.NOTICE_FULL, "") if f.name == "notice.py" and f.parent.name == "auth" else t
     found = [f"{f.relative_to(ROOT)}:{n}: {m.group(0)}"
-             for f in files for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1)
+             for f in files for n, line in enumerate(text(f).splitlines(), 1)
              for m in INTERNAL_REFERENCE.finditer(line)]
     assert found == []
 
@@ -46,5 +49,26 @@ def test_single_notice_version():
                    for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1)
                    if re.match(r"\s*NOTICE_VERSION\s*[:=]", line)]
     assert len(definitions) == 1 and definitions[0].startswith("src/paddock_member/config.py:"), definitions
-    assert notice.NOTICE_VERSION is member_config.NOTICE_VERSION and login.NOTICE_VERSION is member_config.NOTICE_VERSION
-    assert f"(v{notice.NOTICE_VERSION})" in notice.NOTICE_TEXT.splitlines()[0]     # the text names the same version
+    assert notice.NOTICE_VERSION is member_config.NOTICE_VERSION and device.NOTICE_VERSION is member_config.NOTICE_VERSION
+    assert f"(v{notice.NOTICE_VERSION})" in notice.NOTICE_FULL.splitlines()[0]     # the text names the same version
+
+
+HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
+MEMBER_DOCS = ["README.md", "SECURITY.md", "VISION.md", "gemini-extension.json", ".claude-plugin/marketplace.json"]
+
+
+def test_member_docs_english_only_and_carry_the_notice():
+    """What a member or their agent reads in this repository is in one language (English), uses "channel" (no
+    `paddock groups` command, no `references/groups.md`), and SECURITY.md carries the data notice the client shows,
+    summary and full text, character for character, under "Data notice (v3)"."""
+    files = [ROOT / name for name in MEMBER_DOCS] + [f for f in PLUGIN.rglob("*") if f.is_file() and f.suffix in (".md", ".json")]
+    for f in files:
+        text = f.read_text(encoding="utf-8")
+        assert not HANGUL.search(text), f.relative_to(ROOT)
+        assert "paddock groups" not in text and "groups.md" not in text, f.relative_to(ROOT)
+    security = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    section = security.split(f"## Data notice (v{notice.NOTICE_VERSION})", 1)[1].split("\n## ", 1)[0]
+    assert f"```\n{notice.NOTICE_SUMMARY.rstrip(chr(10))}\n```" in section
+    assert f"```\n{notice.NOTICE_FULL.rstrip(chr(10))}\n```" in section
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"SECURITY.md#data-notice-v{notice.NOTICE_VERSION}" in readme

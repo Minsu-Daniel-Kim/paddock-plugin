@@ -3,4 +3,4 @@
 Standard library only. `api.py` is the only module that opens a network connection.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"

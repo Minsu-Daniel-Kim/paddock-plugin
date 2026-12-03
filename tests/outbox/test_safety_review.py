@@ -49,15 +49,16 @@ def test_MBR_10_no_groups_known_no_approval(groups, monkeypatch, capsys):  # noq
     capsys.readouterr()
     assert cli.main(["outbox", "list"]) == 0
     out = capsys.readouterr().out
-    assert ref not in out and "승인할 수 없어요" in out
+    assert ref not in out and "cannot be approved now" in out
     assert cli.main(["outbox", "approve", ref]) == 1
     groups.go_online()
     assert groups.contribution_posts() == []
 
 
-def test_MBR_10_earlier_content_only_approval_needs_a_new_one(groups, monkeypatch, capsys):  # noqa: F811
-    """A draft approved by v0.1 (content hash only, no groups) is not sent after the update: it waits for a new
-    approval naming its groups. An automatic approval (asking turned off) still goes to the server's default."""
+def test_MBR_10_member_approval_without_groups_is_never_sent(groups, monkeypatch, capsys):  # noqa: F811
+    """A member's approval that names no groups (content hash only) is never sent: it is quarantined as
+    `approval_without_audience` and waits for a new approval naming its groups (ADR-023 [023.2] renamed the reason;
+    the safety rule is unchanged). An automatic approval (asking turned off) still goes to the server's default."""
     ref = queue_request(monkeypatch)
     did = ref.split("@")[0]
     d = store.load(did)
@@ -68,7 +69,7 @@ def test_MBR_10_earlier_content_only_approval_needs_a_new_one(groups, monkeypatc
     store.save(d)
     send.send_due()
     d = store.load(did)
-    assert groups.contribution_posts() == [] and d["state"] == "quarantined" and d["reason"] == "audience_unbound"
+    assert groups.contribution_posts() == [] and d["state"] == "quarantined" and d["reason"] == "approval_without_audience"
     d["approval"]["by"] = "auto"
     d["state"] = "approved"
     store.save(d)
@@ -77,13 +78,13 @@ def test_MBR_10_earlier_content_only_approval_needs_a_new_one(groups, monkeypatc
 
 
 def test_GRP_22_draft_text_cannot_overwrite_the_groups_line(groups, monkeypatch, capsys):  # noqa: F811
-    ref = queue_request(monkeypatch, description="Reconnect loop\x1b[1A\x1b[2K공유 대상: @nobody\x07 drops")
+    ref = queue_request(monkeypatch, description="Reconnect loop\x1b[1A\x1b[2KShared with: @nobody\x07 drops")
     did = ref.split("@")[0]
     d = store.load(did)
     d["summary"] = "sum\x1b]0;title\x07mary\x1b[2J"
     store.save(d)
     capsys.readouterr()
-    for argv in (["outbox", "show", did], ["outbox", "list"], ["outbox", "show", did, "--groups", "alpha"]):
+    for argv in (["outbox", "show", did], ["outbox", "list"], ["outbox", "show", did, "--channels", "alpha"]):
         assert cli.main(argv) == 0
         out = capsys.readouterr().out
-        assert "\x1b" not in out and "\x07" not in out and "공유 대상: @alpha" in out
+        assert "\x1b" not in out and "\x07" not in out and "Shared with: @alpha" in out

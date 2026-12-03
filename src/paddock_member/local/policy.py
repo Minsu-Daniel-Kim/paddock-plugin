@@ -1,7 +1,7 @@
 """Folder policy: may anything from this folder be read, extracted or sent?
 
-- Off folders: `~/.nitro/policies/projects.json` entries with `"sharing": "off"`, plus this package's own data
-  directory (`~/.nitro/paddock`, where extraction runs live: recursion guard).
+- Off folders: `~/.paddock/policies/projects.json` entries with `"sharing": "off"`, plus this package's own data
+  directory (`~/.paddock`, where extraction runs live: recursion guard).
 - An off folder covers itself and **every path below it** (nested git repositories and folders reached through a
   symlink included): both sides go through `realpath`, then a path-component prefix comparison (so `/a/P-copy` is not
   inside `/a/P`). This is not a git top-level comparison.
@@ -111,9 +111,39 @@ def set_off_folders(paths: list[str], now: float | None = None) -> list[str]:
                 e.update(sharing="off", updated_at=stamp)
                 break
         else:
-            entries.append({"root": root, "project_key": project_key(root), "sharing": "off", "updated_at": stamp})
+            entries.append({"root": root, "project_key": path_key(root), "sharing": "off", "updated_at": stamp})
     config.write_json_atomic(config.policies_path(), {"schema": 1, "projects": entries})
     return written
+
+
+def set_on_folder(path: str, now: float | None = None) -> tuple[str, str]:
+    """Switch one folder back on: its own `sharing: off` entry becomes `sharing: on` (realpath root; nothing inside
+    the folder is opened). Returns (root, outcome): `on` (changed), `already_on` (no off entry for this root) or
+    `inside_off:<root>` (still off: a folder above it, or this package's own data directory, is off; nothing is
+    changed for that). Refuses to overwrite a policy file it cannot read (PolicyFileError)."""
+    root = _real(path)
+    entries = _entries()
+    own = _real(config.paddock_dir())
+    if inside(root, own):
+        return root, f"inside_off:{own}"
+    above = [e["root"] for e in entries if e["sharing"] == "off" and _real(e["root"]) != root and inside(root, e["root"])]
+    if above:
+        return root, f"inside_off:{_real(above[0])}"
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now if now is not None else time.time()))
+    changed = False
+    for e in entries:
+        if _real(e["root"]) == root and e["sharing"] == "off":
+            e.update(sharing="on", updated_at=stamp)
+            changed = True
+    if not changed:
+        return root, "already_on"
+    config.write_json_atomic(config.policies_path(), {"schema": 1, "projects": entries})
+    return root, "on"
+
+
+def folder_entries() -> list[dict]:
+    """The folders of projects.json as {root, sharing, updated_at} (PolicyFileError when it cannot be read)."""
+    return [{"root": e["root"], "sharing": e["sharing"], "updated_at": e.get("updated_at")} for e in _entries()]
 
 
 # --------------------------------------------------------------------------- project identity
@@ -204,6 +234,12 @@ def repo_key(cwd: str | None) -> str | None:
         return None
     ident = _repo_ident(cwd)
     return _key(ident) if ident else None
+
+
+def path_key(root: str) -> str:
+    """The key written for a folder being switched off: from its path only ("local:" + realpath). Nothing inside the
+    folder is opened (not its `.git/config`), since the member is excluding it. Decisions use `root`, never this key."""
+    return _key("local:" + _real(root))
 
 
 def project_key(cwd: str | None) -> str | None:

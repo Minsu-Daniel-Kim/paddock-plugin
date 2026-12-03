@@ -1,12 +1,14 @@
 """Member commands that queue, approve and send, and the two that read or retract on the server:
 `outbox list|show|approve|drop`, `contribute --input`, `me`, `retract`.
 
-Which groups a draft goes to is part of the approval (`store.audience_hash`). `outbox list` shows each draft's default
-audience (the member's groups whose sharing is `auto`, asked from `GET /v1/groups/mine`) with the `<id>@<hash8>` for
-exactly that audience, and names the `ask` groups separately; `outbox show <id> --groups a,b` shows the
-`<id>@<hash8>` for another audience, and `outbox approve <id>@<hash8> --groups a,b` approves that one. Every
-approval names its groups: when the member's groups cannot be asked (offline, not logged in), no reference is shown
-and nothing can be approved. Every draft field printed is cleaned of terminal control sequences first.
+Which channels a draft card goes to is part of the approval (`store.audience_hash`, over the server's group IDs).
+`outbox list` shows each draft's default audience (the member's channels whose sharing is `auto`, asked from
+`GET /v1/groups/mine`) with the `<id>@<hash8>` for exactly that audience, and names the `ask` channels separately;
+`outbox show <id> --channels a,b` shows the `<id>@<hash8>` for another audience, and
+`outbox approve <id>@<hash8> --channels a,b` approves that one. Every approval names its channels: when the member's
+channels cannot be asked (offline, not logged in), no reference is shown and nothing can be approved. When the member
+is in no channel, `outbox list` says the card would reach nobody. Every draft field printed is cleaned of terminal
+control sequences first.
 
 `me` and `retract` send no project content, so they work inside an off folder.
 """
@@ -23,6 +25,7 @@ from ..api import SOURCE_AGENTS, Api, ApiError
 from ..inbox.store import clean
 from ..local import policy, secrets
 from . import audience as audience_mod
+from ..wording import LOGIN_NEEDED, NO_CHANNEL_CARD, card_type_label, outbox_header
 from . import send, store
 
 CATEGORIES = ("interests", "resources", "technical_problems", "solved", "projects", "availability")
@@ -31,14 +34,18 @@ NAMESPACE = uuid.UUID("9a3f0c1e-6d2b-4f7a-8e55-1c0d2b7e4a93")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 QUARANTINE_NOTE = {
-    "maybe_sent": "이미 올라갔을 수 있음, `paddock me`로 확인 (다시 승인하면 같은 key로 한 번 더 보냄)",
+    "maybe_sent": ("may already be shared: check with `paddock me` (approving it again sends it once more with the "
+                   "same key)"),
 }
 REASON_TEXT = {
-    "member": "멤버가 뺌", "project_off": "폴더 공유가 꺼짐", "sharing_category_off": "이 공유 항목이 꺼짐",
-    "changed_after_approval": "승인 뒤 내용이 바뀌어 승인 무효",
-    "audience_invalid": "공유 대상 그룹 중 지금은 내 그룹이 아닌 것이 있어 보내지 않았어요 (대상을 다시 골라 승인)",
-    "audience_unbound": "이전 버전에서 공유 대상 없이 승인됐어요 (공유 대상을 확인하고 다시 승인)",
+    "member": "dropped by the member", "project_off": "the folder is switched off (`paddock folders list`)",
+    "sharing_category_off": "this card type is off",
+    "changed_after_approval": "changed after approval, so the approval no longer counts",
+    "audience_invalid": ("not sent: one of its channels is no longer yours (pick the channels again and approve)"),
+    "approval_without_audience": "not sent: the approval named no channels (check the channels and approve again)",
 }
+# The member's card type name of a server card type field, for `paddock card-types on <type>`.
+CARD_TYPE_NAMES = {"technical_problems": "open-problems"}
 
 
 def _p(*a) -> None:
@@ -46,34 +53,36 @@ def _p(*a) -> None:
 
 
 def register(sub) -> None:
-    o = sub.add_parser("outbox", allow_abbrev=False, help="drafts waiting for your OK: list | show <id> [--groups a,b] | "
-                                      "approve <id>@<hash8>... [--groups a,b] | drop <id>...")
+    o = sub.add_parser("outbox", allow_abbrev=False, help="draft cards waiting for your OK: list | show <id> "
+                                      "[--channels a,b] | approve <id>@<hash8>... [--channels a,b] | drop <id>...")
     os_ = o.add_subparsers(dest="outbox_cmd")
-    ls = os_.add_parser("list", allow_abbrev=False)
-    ls.add_argument("--all", action="store_true", help="also sent, dropped and blocked drafts")
+    ls = os_.add_parser("list", allow_abbrev=False, help="draft cards waiting for your OK")
+    ls.add_argument("--all", action="store_true", help="also shared, dropped and blocked drafts")
     ls.add_argument("--format", choices=["markdown", "json"], default="markdown")
-    sh = os_.add_parser("show", allow_abbrev=False, help="one draft, and its <id>@<hash8> for the groups you name")
+    sh = os_.add_parser("show", allow_abbrev=False, help="one draft card, and its <id>@<hash8> for the channels you name")
     sh.add_argument("draft", metavar="<id>")
-    sh.add_argument("--groups", help="comma-separated slugs of your groups (none: no group, only you)")
+    sh.add_argument("--channels", dest="groups",
+                    help="comma-separated slugs of your channels (none: no channel, only you)")
     sh.add_argument("--format", choices=["markdown", "json"], default="markdown")
-    ap = os_.add_parser("approve", allow_abbrev=False)
+    ap = os_.add_parser("approve", allow_abbrev=False, help="share draft cards the member said yes to, by <id>@<hash8>")
     ap.add_argument("refs", nargs="+", metavar="<id>@<hash8>")
-    ap.add_argument("--groups", help="the groups shown by `outbox show <id> --groups ...` (same order not needed)")
-    dp = os_.add_parser("drop", allow_abbrev=False)
+    ap.add_argument("--channels", dest="groups",
+                    help="the channels shown by `outbox show <id> --channels ...` (same order not needed)")
+    dp = os_.add_parser("drop", allow_abbrev=False, help="drop draft cards the member does not want to share")
     dp.add_argument("refs", nargs="+", metavar="<id>")
     o.set_defaults(func=cmd_outbox)
 
-    c = sub.add_parser("contribute", allow_abbrev=False, help="queue one contribute_context JSON for your approval")
+    c = sub.add_parser("contribute", allow_abbrev=False, help="queue one card (JSON) as a draft for your approval")
     c.add_argument("--input", required=True, help="file path, or - for standard input")
     c.add_argument("--agent", default="manual", choices=list(SOURCE_AGENTS))
     c.set_defaults(func=cmd_contribute)
 
-    m = sub.add_parser("me", allow_abbrev=False, help="your contributions and sharing settings on the server")
+    m = sub.add_parser("me", allow_abbrev=False, help="your shared cards and card types on the server")
     m.add_argument("--format", choices=["markdown", "json"], default="markdown")
     m.set_defaults(func=cmd_me)
 
-    r = sub.add_parser("retract", allow_abbrev=False, help="take a contribution down (works in any folder)")
-    r.add_argument("contribution_id")
+    r = sub.add_parser("retract", allow_abbrev=False, help="take a shared card down (works in any folder)")
+    r.add_argument("contribution_id", metavar="<card id>")
     r.set_defaults(func=cmd_retract)
 
 
@@ -84,14 +93,24 @@ def _state_text(d: dict) -> str:
     if st == "quarantined":
         if reason == "maybe_sent":
             return QUARANTINE_NOTE["maybe_sent"]
-        return "다시 승인 필요" + (f": {REASON_TEXT[reason]}" if reason in REASON_TEXT else "")
+        return "needs a new approval" + (f": {_reason(d)}" if reason in REASON_TEXT else "")
     if st == "sending":
-        return "보내는 중(결과 모름, 같은 로그인으로 다시 보냄)"
+        return "sending (result unknown; sent again with the same login)"
     if st in ("dropped", "blocked"):
-        return f"{st}: {REASON_TEXT.get(reason, reason)}"
+        return f"{st}: {_reason(d)}"
     if st == "pending" and reason:
-        return f"pending: {REASON_TEXT.get(reason, reason)}"
+        return f"pending: {_reason(d)}"
     return st or "?"
+
+
+def _reason(d: dict) -> str:
+    reason = d.get("reason")
+    text = REASON_TEXT.get(reason, str(reason))
+    if reason == "sharing_category_off":
+        field = clean(d.get("sharing_category"), 40)
+        name = CARD_TYPE_NAMES.get(field, field) or "<type>"
+        text = f"the card type {card_type_label(field)} is off (`paddock card-types on {name}`)"
+    return text
 
 
 def _audience_view(d: dict, mine: audience_mod.Groups | None, chosen: tuple[list[str], list[str]] | None = None
@@ -131,25 +150,26 @@ def _draft_view(d: dict, mine: audience_mod.Groups | None = None,
 def _audience_lines(v: dict, groups_flag: str | None = None) -> list[str]:
     aud = v["audience"]
     if aud["unknown"]:
-        lines = ["공유 대상: 지금 내 그룹 목록을 받지 못해 정할 수 없어요. 그래서 지금은 승인할 수 없어요 (서버에 닿을 때 "
-                 "`paddock outbox list`를 다시 실행하세요)"]
+        lines = ["Shared with: unknown (your channels could not be fetched), so it cannot be approved now. Run "
+                 "`paddock outbox list` again when the server is reachable."]
     elif aud["server_default"]:
-        lines = ["공유 대상: 서버 기본값 (묻지 않고 보내기로 자동 승인됨: 보낼 때 공유 설정이 auto인 내 그룹 전부)"]
+        lines = ["Shared with: the server default (approved automatically: every channel of yours set to share "
+                 "automatically when it is sent)"]
     elif not aud["groups"]:
-        lines = ["공유 대상: 어느 그룹에도 없음 (나만 봄)"]
+        lines = ["Shared with: no channel (only you see it)"]
     else:
-        lines = ["공유 대상: " + ", ".join(f"@{g}" for g in aud["groups"])
-                 + (" (기본: 공유 설정이 auto인 내 그룹)" if groups_flag is None else "")]
+        lines = ["Shared with: " + ", ".join(f"@{g}" for g in aud["groups"])
+                 + (" (default: your channels that share new cards automatically)" if groups_flag is None else "")]
     if aud["ask_groups"]:
-        lines.append("매번 묻는 그룹(ask): " + ", ".join(f"@{g}" for g in aud["ask_groups"])
-                     + f" — 넣을지 멤버에게 묻고, 넣으려면 `paddock outbox show {v['draft_id']} --groups <slug,slug>`")
+        lines.append("Ask each time: " + ", ".join(f"@{g}" for g in aud["ask_groups"])
+                     + f" (ask the member; to add them: `paddock outbox show {v['draft_id']} --channels <slug,slug>`)")
     if groups_flag is not None:
-        lines.append(f"이 대상으로 올리려면: `paddock outbox approve {v['ref']} --groups {groups_flag}`")
+        lines.append(f"To share it with these channels: `paddock outbox approve {v['ref']} --channels {groups_flag}`")
     return lines
 
 
 def _my_groups(drafts: list[dict]) -> audience_mod.Groups | None:
-    """The member's groups for the default audience, asked only when a draft waits and someone is logged in."""
+    """The member's channels for the default audience, asked only when a draft waits and someone is logged in."""
     if not any(d.get("state") in ("pending", "quarantined") for d in drafts):
         return None
     try:
@@ -183,31 +203,32 @@ def cmd_outbox(args) -> int:
         _p(json.dumps(views, ensure_ascii=False, indent=2))
         return 0
     if not views:
-        _p("대기 중인 초안이 없어요.")
+        _p("No drafts waiting.")
         return 0
-    _p(f"초안 {len(views)}개. 올리려면 `paddock outbox approve <id>@<hash8>`, 빼려면 `paddock outbox drop <id>`, "
-       "공유할 그룹을 바꾸려면 `paddock outbox show <id> --groups <slug,slug>`.")
+    _p(outbox_header(len(views)))
+    if mine is not None and not mine.rows:
+        _p(NO_CHANNEL_CARD)
     for d, v in zip(drafts, views):
         _print_draft(d, v)
     return 0
 
 
 def _print_draft(d: dict, v: dict, groups_flag: str | None = None) -> None:
-    _p(f"\n## {v['ref'] or v['draft_id']}  [{_state_text(d)}]  {v['sharing_category']}"
-       + (f"  (폴더 {v['folder']})" if v["folder"] else ""))
+    _p(f"\n## {v['ref'] or v['draft_id']}  [{_state_text(d)}]  {card_type_label(v['sharing_category'])}"
+       + (f"  (folder {v['folder']})" if v["folder"] else ""))
     _p(v["summary"] or "")
     for line in _audience_lines(v, groups_flag):
         _p(line)
-    _p("보낼 글 전체:")
+    _p("Full text to share:")
     for item in v["text_to_send"]:
         _p(f"  - {item['field']}: {item['text']}")
 
 
-GROUPS_WHY = {"unknown_group": "그 slug 중 지금 내 그룹이 아닌 것이 있어요 (`paddock groups`로 확인)",
-              "no_group_ids": "서버가 그룹 ID를 주지 않아 공유 대상을 정할 수 없어요. 승인하지 않았어요",
-              "login_required": "로그인 필요 (paddock login)",
-              "server_unreachable": "서버에 닿지 않아 내 그룹을 확인하지 못했어요. 나중에 다시",
-              "bad_response": "서버의 그룹 목록이 예상한 모양이 아니에요"}
+GROUPS_WHY = {"unknown_group": "one of those slugs is not a channel of yours (check with `paddock channels`)",
+              "no_group_ids": "the server gave no channel IDs, so the channels cannot be bound. Nothing was approved",
+              "login_required": LOGIN_NEEDED,
+              "server_unreachable": "could not reach the server to check your channels. Try again later",
+              "bad_response": "the server's channel list did not have the expected shape"}
 
 
 def _show_draft(args) -> int:
@@ -217,14 +238,15 @@ def _show_draft(args) -> int:
     except ValueError:
         d = None
     if d is None:
-        _p("없는 초안이에요. `paddock outbox list`로 id를 확인해 주세요.")
+        _p("No such draft. Check the id with `paddock outbox list`.")
         return 1
     chosen = None
     mine = None
     if args.groups is not None:
         slugs = audience_mod.parse_slugs(args.groups)
         if slugs is None:
-            _p("--groups는 쉼표로 나눈 내 그룹 slug예요 (예: --groups alpha,beta). 아무 그룹에도 안 보내려면 --groups none.")
+            _p("--channels takes comma-separated slugs of your channels (for example --channels alpha,beta); "
+               "--channels none shares with no channel.")
             return 2
         mine, why = audience_mod.fetch(Api())
         if mine is not None:
@@ -248,24 +270,27 @@ def _approve(refs: list[str], groups_raw: str | None = None) -> int:
     if groups_raw is not None:
         groups = audience_mod.parse_slugs(groups_raw)
         if groups is None:
-            _p("--groups는 쉼표로 나눈 내 그룹 slug예요 (예: --groups alpha,beta). 아무것도 승인하지 않았어요.")
+            _p("--channels takes comma-separated slugs of your channels (for example --channels alpha,beta). "
+               "Nothing was approved.")
             return 2
     results, stats = send.approve(refs, groups=groups)
-    texts = {"approved": "승인함", "bad_ref": "형식은 <id>@<hash8>", "not_found": "없는 초안",
-             "hash_mismatch": "내용이 바뀌었어요(또는 공유 대상 그룹이 바뀌었어요). `paddock outbox list`로 다시 확인하고 새 hash로 승인하세요",
-             "not_approvable": "승인할 수 없는 상태", "blocked": "비밀 값처럼 보이는 것이 있어 보낼 수 없음",
-             "project_off": "폴더 공유가 꺼져 있음", "login_required": "로그인 필요 (paddock login)",
-             "server_unreachable": "서버에 닿지 않아 승인하지 못했어요. 나중에 다시", "no_consent":
-             "안내 동의가 필요해요 (paddock login)", "busy": "다른 paddock 작업이 끝난 뒤 다시",
+    texts = {"approved": "approved", "bad_ref": "the form is <id>@<hash8>", "not_found": "no such draft",
+             "hash_mismatch": ("the text or its channels changed. Check again with `paddock outbox list` and approve "
+                               "the new hash"),
+             "not_approvable": "cannot be approved in this state",
+             "blocked": "cannot be shared: something looks like a secret value",
+             "project_off": "the folder is switched off (`paddock folders list`)", "login_required": LOGIN_NEEDED,
+             "server_unreachable": "could not reach the server, so nothing was approved. Try again later",
+             "no_consent": LOGIN_NEEDED, "busy": "another paddock command is running; try again when it is done",
              "unknown_group": GROUPS_WHY["unknown_group"], "no_group_ids": GROUPS_WHY["no_group_ids"],
              "bad_response": GROUPS_WHY["bad_response"]}
     if groups is not None:
-        texts["hash_mismatch"] = ("이 그룹 대상의 hash가 아니에요. `paddock outbox show <id> --groups ...`로 그 대상의 "
-                                  "<id>@<hash8>을 확인하고 멤버에게 보인 뒤 승인하세요")
+        texts["hash_mismatch"] = ("not the hash for these channels. Get the <id>@<hash8> for them with "
+                                  "`paddock outbox show <id> --channels ...`, show it to the member, then approve")
     for r, outcome in results:
         _p(f"{r}: {texts.get(outcome, outcome)}")
     if stats:
-        _p("보내기: " + json.dumps(stats, ensure_ascii=False, sort_keys=True))
+        _p("Sending: " + json.dumps(stats, ensure_ascii=False, sort_keys=True))
         for d in store.all_drafts():
             if d.get("draft_id") in {(store.parse_ref(r) or ("",))[0] for r, _ in results}:
                 _p(f"  {_audience_view(d, None)['ref']}: {_state_text(d)}")
@@ -348,7 +373,7 @@ CARD_DEFAULTS = {"projects": ("BUILDING", "Project"), "technical_problems": ("LO
 
 
 def card_request(card: dict, cwd: str, agent: str) -> tuple[dict | None, str]:
-    """A context card asked for by the member (the same fields the collector's batch step writes, prompt version
+    """A card asked for by the member (the same fields the collector's batch step writes, prompt version
     card-v2) -> (contribute_context v1 body, summary), built by the collector's own code so a requested draft
     looks exactly like an automatic one. (None, reason) when the card breaks the schema or the mapping."""
     from ..collector import batch, extract, prompts
@@ -382,23 +407,24 @@ def cmd_contribute(args) -> int:
     context card (same fields as the collector's drafts) or a contribute_context v1 body."""
     cwd = os.getcwd()
     if policy.decide(cwd) != "on":
-        _p("이 폴더는 공유가 꺼져 있어 아무것도 기록하지 않았어요.")
+        _p("This folder is switched off (`paddock folders list`), so nothing was recorded.")
         return 3
     try:
         body = _read_input(args.input)
     except (OSError, ValueError, UnicodeDecodeError):
-        _p("입력이 contribute_context JSON이 아니에요.")
+        _p("The input is not card JSON.")
         return 2
     if isinstance(body, dict) and "context" in body and "proposals" not in body:
         payload, why = card_request(body, os.path.realpath(cwd), args.agent)
         if payload is None:
-            _p(f"카드 형식이 맞지 않아요({why}). category, label, context, what, how, status가 필요해요.")
+            _p(f"The card does not have the expected shape ({why}). It needs category, label, context, what, how "
+               "and status.")
             return 2
         return _queue(payload, why, cwd, args.agent)
     if not isinstance(body, dict) or not isinstance(body.get("proposals"), list) or not body["proposals"] \
             or not isinstance(body.get("scope"), dict) or body["scope"].get("sharing_category") not in CATEGORIES:
-        _p("입력 형식: 맥락 카드 JSON(paddock skill의 references/contribute.md) 또는 contribute_context v1 "
-           "(scope.sharing_category 하나, proposals 하나 이상).")
+        _p("Input: a card as JSON (the paddock skill's references/contribute.md) or a contribute_context v1 body "
+           "(one scope.sharing_category, one or more proposals).")
         return 2
     body = contract_fields(body)
     body["schema_version"] = 1
@@ -416,32 +442,33 @@ def cmd_contribute(args) -> int:
 def _queue(body: dict, summary: str, cwd: str, agent: str) -> int:
     hits = secrets.scan_payload(body)
     if hits:
-        _p("비밀 값처럼 보이는 것(" + ", ".join(hits) + ")이 있어 기록하지 않았어요. 빼고 다시 써 주세요.")
+        _p("Something looks like a secret value (" + ", ".join(hits) + "), so nothing was recorded. Leave it out "
+           "and try again.")
         return 2
     draft = store.new_draft(body, origin="request", source_agent=agent, summary=summary,
                             project_key=body["scope"]["project_key"], source_cwds=[os.path.realpath(cwd)])
     stored, created = store.put_new(draft)
     v = _draft_view(stored, _my_groups([stored]))
-    _p(("대기열에 넣었어요: " if created else "이미 대기열에 있어요: ") + (v["ref"] or v["draft_id"])
+    _p(("Draft card queued: " if created else "Already queued: ") + (v["ref"] or v["draft_id"])
        + f" [{_state_text(stored)}]")
     _p(v["summary"])
     for line in _audience_lines(v):
         _p(line)
-    _p("보낼 글 전체:")
+    _p("Full text to share:")
     for item in v["text_to_send"]:
         _p(f"  - {item['field']}: {item['text']}")
     if v["ref"]:
-        _p(f"멤버가 확인한 뒤 위 그룹에 올리려면: paddock outbox approve {v['ref']}")
+        _p(f"When the member says yes, share it with the channels above: paddock outbox approve {v['ref']}")
     return 0
 
 
 # --------------------------------------------------------------------------- me / retract
 
 def _api_error(e: ApiError) -> int:
-    text = {"no_token": "로그인 필요 (paddock login)",
-            "unauthenticated": "서버가 token을 거절했어요 (paddock login, 또는 운영자에게 새 token 요청)",
-            "offline": "서버에 닿지 않아요", "redirect": "서버가 다른 주소로 보내려 해서 멈췄어요",
-            "not_found": "없는 기여예요", "forbidden": "허용되지 않아요"}.get(e.kind, e.kind)
+    text = {"no_token": LOGIN_NEEDED, "unauthenticated": LOGIN_NEEDED,
+            "offline": "could not reach the Paddock server",
+            "redirect": "stopped: the server tried to send this request to another address",
+            "not_found": "no such shared card", "forbidden": "not allowed"}.get(e.kind, e.kind)
     _p(f"error: {text}" + (f" ({e.reason})" if e.reason else ""))
     return 1
 
@@ -454,20 +481,22 @@ def cmd_me(args) -> int:
     if args.format == "json":
         _p(json.dumps(me, ensure_ascii=False, indent=2, sort_keys=True))
         return 0
-    _p(f"멤버 {str(me.get('member_id') or '')[:8]}")
+    _p(f"Member {str(me.get('member_id') or '')[:8]}")
     cats = ((me.get("sharing_scope") or {}).get("categories") or {}) if isinstance(me.get("sharing_scope"), dict) \
         else {}
     if cats:
-        _p("공유 항목: " + ", ".join(f"{k}={'on' if v else 'off'}" for k, v in sorted(cats.items())))
+        _p("Card types: " + ", ".join(f"{card_type_label(k)} {'on' if v else 'off'}" for k, v in sorted(cats.items()))
+           + (" (turn one on: `paddock card-types on <type>`)" if not all(cats.values()) else ""))
     contribs = me.get("contributions") or []
-    _p(f"기여 {len(contribs)}개")
+    _p(f"Shared cards: {len(contribs)}")
     for c in contribs:
         if isinstance(c, dict):
-            line = f"  {c.get('contribution_id')}  {c.get('sharing_category')}  {c.get('state')}  {c.get('created_at')}"
+            line = (f"  {c.get('contribution_id')}  {card_type_label(c.get('sharing_category'))}  {c.get('state')}  "
+                    f"{c.get('created_at')}")
             groups = c.get("audience_groups")
             if isinstance(groups, list):
                 slugs = [g for g in groups if isinstance(g, str) and audience_mod.is_slug(g)]
-                line += "  공유 대상: " + (", ".join(f"@{g}" for g in slugs) if slugs else "어느 그룹에도 없음 (나만 봄)")
+                line += "  shared with: " + (", ".join(f"@{g}" for g in slugs) if slugs else "no channel (only you)")
             _p(line)
     return 0
 
@@ -475,12 +504,12 @@ def cmd_me(args) -> int:
 def cmd_retract(args) -> int:
     cid = (args.contribution_id or "").strip().lower()
     if not _UUID_RE.fullmatch(cid):
-        _p("contribution_id는 UUID입니다 (`paddock me`에서 확인).")
+        _p("The card id is a UUID (see `paddock me`).")
         return 2
     key = str(uuid.uuid5(NAMESPACE, "retract|" + cid))
     try:
         res = Api().retract(cid, key)
     except ApiError as e:
         return _api_error(e)
-    _p(f"내렸어요: {res.get('contribution_id')} ({res.get('state')})")
+    _p(f"Taken down: {res.get('contribution_id')} ({res.get('state')})")
     return 0

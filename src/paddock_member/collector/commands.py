@@ -2,7 +2,6 @@
 background collector run the hooks start); those two are left out of `paddock --help`."""
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import sys
@@ -12,7 +11,7 @@ from collections import Counter, defaultdict
 from .. import __version__
 from .. import config as member_config
 
-OFF_WORD = "끄기"
+OFF_WORD = "off"
 
 
 def _p(*a) -> None:
@@ -30,25 +29,24 @@ def register(sub) -> None:
 
     r = sub.add_parser("run", description="One collector run now (the hooks start it in the background).")
     r.add_argument("--force-batch", action="store_true")
-    r.add_argument("--trigger", help=argparse.SUPPRESS)    # accepted and ignored: hooks of v0.1.2 and earlier pass it
     r.set_defaults(func=cmd_run)
 
-    pv = sub.add_parser("preview", help="what would be sent, and which secret types were masked")
+    pv = sub.add_parser("preview", help="what would be shared, and which secret types were masked")
     pv.add_argument("--limit", type=int, default=20)
     pv.set_defaults(func=cmd_preview)
 
-    d = sub.add_parser("doctor", help="login, switches, outbox, collection coverage (no token values)")
+    d = sub.add_parser("doctor", help="six lines: login, switches, drafts waiting, channels and inbox, hooks, problems "
+                                      "(no token values)")
+    d.add_argument("--verbose", action="store_true", help="also every detail (server, folders, inbox, collector)")
     d.set_defaults(func=cmd_doctor)
 
     s = sub.add_parser("settings", help="usage switches: show | set auto_collect|ask_before_send on|off | "
                                         "set inbox_preview full|count|off")
     ss = s.add_subparsers(dest="settings_cmd")
-    ss.add_parser("show")
-    st = ss.add_parser("set")
+    ss.add_parser("show", help="the switches and the mode")
+    st = ss.add_parser("set", help="change one switch")
     st.add_argument("name", choices=[*member_config.SWITCHES, "inbox_preview"])
     st.add_argument("value")
-    # Accepted and ignored: skills of v0.1.2 and earlier pass `--by natural_language`.
-    st.add_argument("--by", help=argparse.SUPPRESS)
     s.set_defaults(func=cmd_settings)
 
 
@@ -61,7 +59,7 @@ def cmd_run(args) -> int:
     from . import pipeline
     stats = pipeline.run(force_batch=args.force_batch)
     _p(json.dumps(stats, indent=2, sort_keys=True, ensure_ascii=False))
-    return 0
+    return 1 if "stopped" in stats else 0
 
 
 # --------------------------------------------------------------------------- settings
@@ -89,20 +87,20 @@ def cmd_settings(args) -> int:
         # Turning the preview down or up needs no terminal: it only changes what this Mac shows its own agents.
         value = str(args.value).strip().lower()
         if value not in member_config.INBOX_PREVIEW:
-            _p(f"값은 {' | '.join(member_config.INBOX_PREVIEW)} 중 하나입니다.")
+            _p(f"The value is one of {' | '.join(member_config.INBOX_PREVIEW)}.")
             return 2
         _p(f"inbox_preview = {member_config.save_inbox_preview(value)}")
         return 0
     v = switches.parse_bool(args.value)
     if v is None:
-        _p("값은 on 또는 off입니다.")
+        _p("The value is on or off.")
         return 2
     if args.name == "ask_before_send" and v is False and switches.load()["ask_before_send"]:
-        ok = tty_confirm("'올리기 전에 묻기'를 끄면 collector 초안이 묻지 않고 올라갑니다(처음 결과는 한 번 확인). "
-                         f"끄려면 '{OFF_WORD}'를 입력하세요: ", OFF_WORD)
+        ok = tty_confirm("With 'ask before sharing' off, draft cards are shared without asking (the first results "
+                         f"are still reviewed once). Type '{OFF_WORD}' to switch it off: ", OFF_WORD)
         if not ok:
-            _p("바꾸지 않았어요. '올리기 전에 묻기'는 터미널에서 직접 `paddock settings set ask_before_send off`로만 "
-               "끌 수 있어요(또는 Claude Code /config).")
+            _p("Nothing changed. 'Ask before sharing' can be switched off only by the member at their own terminal "
+               "(`paddock settings set ask_before_send off`) or in Claude Code /config.")
             return 2
     s = switches.set_switch(args.name, v, "command")
     _p(f"{args.name} = {'on' if v else 'off'} (mode {switches.mode(s)})")
@@ -114,21 +112,25 @@ def cmd_settings(args) -> int:
 def cmd_preview(args) -> int:
     from ..outbox import store
     from . import config
-    from .ledger import Ledger
+    from .ledger import Ledger, LedgerFormatError
     red: Counter = Counter()
     if os.path.exists(config.ledger_path()):
-        led = Ledger()
+        try:
+            led = Ledger()
+        except LedgerFormatError as e:
+            _p(str(e))
+            return 1
         try:
             for r in led.q("SELECT redactions FROM chunks"):
                 red.update(json.loads(r["redactions"] or "[]"))
         finally:
             led.close()
     drafts = [d for d in store.all_drafts() if d.get("state") in ("pending", "approved", "sending", "quarantined")]
-    _p(f"보낼 수 있는 초안 {len(drafts)}개. 승인한 것만 올라갑니다(`paddock outbox list`, `paddock outbox approve`).")
-    _p("모델에 보내기 전에 가린 비밀 값 종류(개수만): "
-       + (", ".join(f"{k}={v}" for k, v in sorted(red.items())) or "없음"))
+    _p(f"{len(drafts)} draft card(s). Only approved ones are shared (`paddock outbox list`, `paddock outbox approve`).")
+    _p("Secret types masked before the model saw the text (counts only): "
+       + (", ".join(f"{k}={v}" for k, v in sorted(red.items())) or "none"))
     for d in drafts[-args.limit:]:
-        _p(f"\n{d['draft_id']}  [{d['state']}]  (승인할 <id>@<hash8>과 공유 대상은 `paddock outbox list`)")
+        _p(f"\n{d['draft_id']}  [{d['state']}]  (the <id>@<hash8> to approve and its channels: `paddock outbox list`)")
         _p(json.dumps(d["contribute_context"], indent=2, ensure_ascii=False))
     return 0
 
@@ -136,90 +138,158 @@ def cmd_preview(args) -> int:
 # --------------------------------------------------------------------------- doctor
 
 def cmd_doctor(args) -> int:
+    """Six lines by default (login, switches, drafts, channels and inbox, hooks, problems); `--verbose` adds the rest.
+    `setup` calls this with its own args, which may have no `verbose`."""
     from .. import api as api_mod
-    from ..local import policy
+    from ..inbox import store as inbox_store
     from ..outbox import send, store
-    from . import config, pipeline, switches
-    from .ledger import Ledger
-    _p(f"paddock-member {__version__} (build {api_mod.BUILD})")
+    from . import config, switches
+    verbose = bool(getattr(args, "verbose", False))
+    problems: list[str] = []
+
+    me, login = None, ""
+    notice_ok = member_config.accepted_notice_version() == member_config.NOTICE_VERSION
     try:
-        origin = api_mod.api_origin()
-        _p(f"서버: {origin}")
-    except api_mod.ApiError as e:
-        _p(f"서버 주소 오류: {e.kind}")
-        origin = None
-    v = member_config.accepted_notice_version()
-    _p(f"안내 동의: {'v%d 동의함' % v if v == member_config.NOTICE_VERSION else '필요 (paddock login)'}")
-    if origin:
+        api_mod.api_origin()
         try:
             me = api_mod.Api().me()
-            mid = str(me.get("member_id") or "")
-            _p(f"로그인: 확인됨 (멤버 {mid[:8]})")
+            handle = me.get("handle") if isinstance(me.get("handle"), str) else None
+            login = "logged in as " + (f"@{handle}" if handle else f"member {str(me.get('member_id') or '')[:8]}")
         except api_mod.ApiError as e:
-            label = {"no_token": "로그인 필요 (paddock login)", "unauthenticated": "로그인 필요: 서버가 token을 거절함 "
-                     "(paddock login, 또는 운영자에게 새 token 요청)"}.get(e.kind, f"서버에 닿지 않음 ({e.kind})")
-            _p(f"로그인: {label}")
-    last = send.load_auth_state()
-    if last.get("state") in ("unauthenticated", "login_required"):
-        _p(f"마지막 보내기: 멈춤 ({last['state']}, {config.iso(float(last.get('at') or 0))})")
+            if e.kind in ("no_token", "unauthenticated"):
+                from ..wording import LOGIN_NEEDED
+                login = LOGIN_NEEDED
+            else:
+                login = f"server not reached ({e.kind})"
+                problems.append(f"server not reached ({e.kind})")
+    except api_mod.ApiError as e:
+        login = f"server address error ({e.kind})"
+        problems.append(f"server address error ({e.kind})")
+    if not notice_ok:
+        login += "; data notice not agreed yet"
+    _p(f"Login: {login}")
+
     sw = switches.load()
-    _p(f"스위치: auto_collect={'on' if sw['auto_collect'] else 'off'} "
-       f"ask_before_send={'on' if sw['ask_before_send'] else 'off'} (mode {switches.mode(sw)}, "
-       f"first_review_done={sw.get('first_review_done')})")
+    _p(f"Collecting: {'on' if sw['auto_collect'] else 'off'} · Ask before sharing: "
+       f"{'on' if sw['ask_before_send'] else 'off'}")
+
     drafts = store.all_drafts()
     states = Counter(d.get("state") for d in drafts)
-    _p("대기열: " + (", ".join(f"{k}={v}" for k, v in sorted(states.items())) or "비어 있음"))
-    for d in drafts:
-        if d.get("state") == "quarantined":
-            note = ("이미 올라갔을 수 있음, `paddock me`로 확인" if d.get("reason") == "maybe_sent"
-                    else "다시 승인 필요")
-            _p(f"  {d['draft_id']}  {note} ({d.get('reason')})")
-    _p(f"꺼진 폴더: {len(policy.user_off_roots())}개 (~/.nitro/policies/projects.json)")
-    from ..inbox import store as inbox_store
-    summary, opened = inbox_store.load_summary(), inbox_store.load()
-    if summary is None:
-        _p("인박스: 아직 확인한 적 없음 (`paddock inbox`)")
-    else:
-        _p(f"인박스: 새 항목 {summary['new']}개 (마지막 확인 "
-           f"{config.iso(summary['checked_at']) if summary['checked_at'] else '-'}, 마지막으로 연 시각 "
-           f"{config.iso(opened['fetched_at']) if opened and opened['fetched_at'] else '-'})")
-    _p(f"인박스 미리보기(inbox_preview): {member_config.inbox_preview()} "
-       "(full: 개수와 새 항목 미리보기, count: 개수만, off: hook이 인박스를 확인하지 않음)")
-    live = inbox_store.load_live()
-    hook = live["last_hook"]
-    _p("인박스 hook: " + (f"마지막 실행 {hook['agent']} {hook['event']} {config.iso(hook['at']) if hook['at'] else '-'}"
-                         if hook else "아직 실행된 적 없음") +
-       f", 마지막 서버 확인 {config.iso(live['last_try_at']) if live['last_try_at'] else '-'}"
-       f" ({live['last_result'] or '-'}), 마지막 성공 {config.iso(live['last_ok_at']) if live['last_ok_at'] else '-'}")
+    again = states.get("quarantined", 0)
+    _p(f"Drafts waiting: {states.get('pending', 0) + again}" + (f" ({again} need a new approval)" if again else "")
+       + (" (`paddock outbox list`)" if states.get("pending", 0) + again else ""))
+
+    channels = me.get("groups_count") if isinstance(me, dict) else None
+    summary = inbox_store.load_summary()
+    _p("Channels: " + (str(channels) if isinstance(channels, int) and not isinstance(channels, bool) else "unknown")
+       + " · Inbox: " + (f"{summary['new']} new" if summary is not None else "not checked yet (`paddock inbox`)"))
+
+    hook_parts = []
     try:
         from ..install import setup_hooks
-        for kind, path, events in setup_hooks.installed_events():
-            _p(f"  {kind} hook ({path}): {', '.join(events) if events else '설치 안 됨 (paddock setup)'}")
+        kinds: dict[str, bool] = {}
+        for kind, _path, events in setup_hooks.installed_events():
+            kinds[kind] = kinds.get(kind, False) or bool(events)     # an agent may have more than one hook file
+        hook_parts = [f"{kind} {'on' if on else 'off'}" for kind, on in kinds.items()]
     except Exception as e:  # noqa: BLE001  doctor reports, never fails
-        _p(f"  hook 파일 확인 실패: {type(e).__name__}")
+        problems.append(f"hook files could not be read ({type(e).__name__})")
+    _p("Hooks: " + (", ".join(hook_parts) if hook_parts else "none found (`paddock setup --plan`)"))
+
+    last = send.load_auth_state()
+    if last.get("state") in ("unauthenticated", "login_required"):
+        problems.append(f"last sending stopped ({last['state']}, {config.iso(float(last.get('at') or 0))})")
+    rc, details = _collector_details(problems)
+    _p("Problems: " + ("; ".join(problems) if problems else "none"))
+    if verbose:
+        _doctor_verbose(sw, drafts, states, details)
+    return rc
+
+
+def _collector_details(problems: list[str]) -> tuple[int, list[str]]:
+    """(exit code, the collector lines for `--verbose`); adds what is wrong to `problems`."""
+    from . import config, pipeline
+    from .ledger import Ledger, LedgerFormatError
     if not os.path.exists(config.ledger_path()):
-        _p("collector: 아직 돈 적 없음")
-        return 0
-    led = Ledger()
+        return 0, ["Collector: has not run yet"]
     try:
-        _p(f"collector 실행 중: {pipeline.is_locked()}")
+        led = Ledger()
+    except LedgerFormatError as e:
+        problems.append(f"collector NOT OK (collection stopped). {e}")
+        return 1, []
+    lines: list[str] = []
+    try:
+        lines.append(f"Collector running now: {pipeline.is_locked()}")
         base = led.get_meta("baseline")
-        _p(f"기준 시각(이전 세션은 읽지 않음): {config.iso(base) if base else '-'}")
-        _p("세션 처리 현황, agent별:")
+        lines.append(f"Baseline (earlier sessions are not read): {config.iso(base) if base else '-'}")
+        lines.append("Sessions per agent:")
         table: dict = defaultdict(Counter)
         for r in led.q("SELECT agent, status FROM sessions WHERE status!='baseline'"):
             table[r["agent"]][r["status"]] += 1
         for a, c in sorted(table.items()):
-            _p(f"  {a:12s} " + " ".join(f"{k}={n}" for k, n in sorted(c.items())))
-        _p("adapter 점검(하루 한 번):")
+            lines.append(f"  {a:12s} " + " ".join(f"{k}={n}" for k, n in sorted(c.items())))
+        lines.append("Adapter checks (once a day):")
         for r in led.q("SELECT * FROM health ORDER BY agent"):
-            _p(f"  {r['agent']:12s} {'OK' if r['ok'] else 'STOPPED'} ({r['day']}) {r['detail']}")
-        _p("추출 실행기:")
+            lines.append(f"  {r['agent']:12s} {'OK' if r['ok'] else 'STOPPED'} ({r['day']}) {r['detail']}")
+            if not r["ok"]:
+                problems.append(f"{r['agent']} adapter stopped")
+        lines.append("Extraction runners:")
         for r in led.q("SELECT * FROM runners ORDER BY runner"):
-            bo = (f"backoff until {config.iso(r['backoff_until'])}" if (r["backoff_until"] or 0) > time.time()
-                  else "ready")
-            _p(f"  {r['runner']:7s} {bo}; calls today {r['calls_today']}, failures in a row {r['failures']}, "
-               f"last error {r['last_error']}")
+            backoff = (r["backoff_until"] or 0) > time.time()
+            bo = f"backoff until {config.iso(r['backoff_until'])}" if backoff else "ready"
+            if backoff:
+                problems.append(f"{r['runner']} runner backing off ({r['last_error']})")
+            lines.append(f"  {r['runner']:7s} {bo}; calls today {r['calls_today']}, failures in a row "
+                         f"{r['failures']}, last error {r['last_error']}")
     finally:
         led.close()
-    return 0
+    return 0, lines
+
+
+def _doctor_verbose(sw: dict, drafts: list[dict], states: Counter, collector_lines: list[str]) -> None:
+    from .. import api as api_mod
+    from ..inbox import store as inbox_store
+    from ..local import policy
+    from . import config, switches
+    _p("")
+    _p(f"paddock-member {__version__} (build {api_mod.BUILD})")
+    try:
+        _p(f"Server: {api_mod.api_origin()}")
+    except api_mod.ApiError as e:
+        _p(f"Server address error: {e.kind}")
+    v = member_config.accepted_notice_version()
+    _p(f"Data notice: {'v%d agreed' % v if v == member_config.NOTICE_VERSION else 'not agreed (paddock login)'}")
+    _p(f"Switches: auto_collect={'on' if sw['auto_collect'] else 'off'} "
+       f"ask_before_send={'on' if sw['ask_before_send'] else 'off'} (mode {switches.mode(sw)}, "
+       f"first_review_done={sw.get('first_review_done')})")
+    _p("Drafts: " + (", ".join(f"{k}={n}" for k, n in sorted(states.items())) or "none"))
+    for d in drafts:
+        if d.get("state") == "quarantined":
+            note = ("may already be shared, check with `paddock me`" if d.get("reason") == "maybe_sent"
+                    else "needs a new approval")
+            _p(f"  {d['draft_id']}  {note} ({d.get('reason')})")
+    try:
+        off = len(policy.user_off_roots())
+    except Exception:  # noqa: BLE001
+        off = "?"
+    _p(f"Folders switched off: {off} (`paddock folders list`)")
+    summary, opened = inbox_store.load_summary(), inbox_store.load()
+    if summary is not None:
+        _p(f"Inbox: {summary['new']} new (last checked "
+           f"{config.iso(summary['checked_at']) if summary['checked_at'] else '-'}, last opened "
+           f"{config.iso(opened['fetched_at']) if opened and opened['fetched_at'] else '-'})")
+    _p(f"Inbox preview (inbox_preview): {member_config.inbox_preview()} "
+       "(full: count and previews, count: count only, off: the hooks do not check the inbox)")
+    live = inbox_store.load_live()
+    hook = live["last_hook"]
+    _p("Inbox hook: " + (f"last run {hook['agent']} {hook['event']} {config.iso(hook['at']) if hook['at'] else '-'}"
+                         if hook else "has not run yet") +
+       f", last server check {config.iso(live['last_try_at']) if live['last_try_at'] else '-'}"
+       f" ({live['last_result'] or '-'}), last success {config.iso(live['last_ok_at']) if live['last_ok_at'] else '-'}")
+    try:
+        from ..install import setup_hooks
+        for kind, path, events in setup_hooks.installed_events():
+            _p(f"  {kind} hook ({path}): {', '.join(events) if events else 'not installed (paddock setup)'}")
+    except Exception as e:  # noqa: BLE001  doctor reports, never fails
+        _p(f"  hook files could not be read: {type(e).__name__}")
+    for line in collector_lines:
+        _p(line)

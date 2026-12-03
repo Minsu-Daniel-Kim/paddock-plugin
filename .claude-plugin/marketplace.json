@@ -3,7 +3,7 @@
   "owner": {
     "name": "Paddock"
   },
-  "description": "Paddock: the member plugin for your Paddock community, for anyone who works with AI agents",
+  "description": "Paddock: the member plugin for your Paddock channels, for anyone who works with AI agents",
   "plugins": [
     {
       "name": "paddock",

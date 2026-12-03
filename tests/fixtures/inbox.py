@@ -91,7 +91,7 @@ def run_at_terminal(term: Terminal, argv: list[str], typed: str | None) -> int:
     t = threading.Thread(target=lambda: result.setdefault("rc", cli.main(argv)), daemon=True)
     t.start()
     if typed is not None:
-        term.wait_for("입력하세요", after=start)
+        term.wait_for("to go ahead", after=start)
         term.type(typed + "\n")
     t.join(10)
     assert not t.is_alive(), "command did not finish"

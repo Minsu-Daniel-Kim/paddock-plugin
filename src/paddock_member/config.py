@@ -1,11 +1,11 @@
 """Member settings file, file locations and the three things this package takes from `paddock_member.auth`.
 
-Files:
-- `~/.nitro/paddock/config.json` (600): `{"schema": 1, "auto_collect": true, "ask_before_send": true}`. The one source
+Files, all under the data folder `~/.paddock` (700):
+- `~/.paddock/config.json` (600): `{"schema": 1, "auto_collect": true, "ask_before_send": true}`. The one source
   of truth for the usage switches. A missing file, a missing key or a value that is not a JSON boolean reads as the
   launch defaults, so a broken file never turns "ask before send" off.
-- `~/.nitro/paddock/consent.json` (written by `paddock login`), `~/.nitro/paddock/outbox/` (drafts),
-  `~/.nitro/paddock/collector/` (collector state), `~/.nitro/policies/projects.json` (folder policy).
+- `~/.paddock/consent.json` (written by `paddock login`), `~/.paddock/outbox/` (drafts),
+  `~/.paddock/collector/` (collector state), `~/.paddock/policies/projects.json` (folder policy).
 
 From `paddock_member.auth` only `read_token(origin)`, `accepted_notice_version()` and `register(subparsers)`
 are used. When that subpackage is not installed, nobody is logged in and nothing was agreed to (fail closed).
@@ -20,10 +20,9 @@ import tempfile
 from types import ModuleType
 
 # The data-flow notice version this build ships with (the one definition; `auth/notice.py` re-exports it next to
-# the notice text). Scanning, extraction and sending run only when the member accepted exactly this version. v2 (the
-# login and groups notice): a member who accepted only v1 is asked once a day by the hooks to connect a login
-# (`collector/hook.py`), and nothing is collected until they do.
-NOTICE_VERSION = 2
+# the notice text). Scanning, extraction and sending run only when the member accepted exactly this version (v3, the
+# layered notice with a summary and a full text); before that nothing is collected.
+NOTICE_VERSION = 3
 
 SWITCHES = ("auto_collect", "ask_before_send")
 DEFAULTS = {"schema": 1, "auto_collect": True, "ask_before_send": True}
@@ -33,12 +32,9 @@ def home() -> str:
     return os.path.realpath(os.path.expanduser("~"))
 
 
-def nitro_dir() -> str:
-    return os.path.join(home(), ".nitro")
-
-
 def paddock_dir() -> str:
-    return os.path.join(nitro_dir(), "paddock")
+    """The data folder of this client: every file it keeps on this Mac is under it."""
+    return os.path.join(home(), ".paddock")
 
 
 def config_path() -> str:
@@ -50,7 +46,7 @@ def outbox_dir() -> str:
 
 
 def policies_path() -> str:
-    return os.path.join(nitro_dir(), "policies", "projects.json")
+    return os.path.join(paddock_dir(), "policies", "projects.json")
 
 
 def ensure_dir(path: str) -> str:

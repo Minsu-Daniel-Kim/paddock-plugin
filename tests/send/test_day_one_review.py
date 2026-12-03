@@ -45,7 +45,8 @@ def test_MBR_10_no_upload_without_approval(env, server):
     assert not os.path.exists(member_config.config_path())
     log, _ = fresh_install(env)
     lines = log.splitlines()
-    first_hook = min(i for i, line in enumerate(lines) if line.startswith("wrote ") and "/.nitro/" not in line)
+    first_hook = min(i for i, line in enumerate(lines)
+                     if line.startswith("wrote ") and not line.startswith(f"wrote {member_config.paddock_dir()}/"))
     assert lines.index(f"wrote {member_config.config_path()}") < first_hook
     assert json.load(open(member_config.config_path()))["ask_before_send"] is True
     env.fake.batch = lambda ids: good_batch(ids, label=f"Topic {ids[0][:6]}")
@@ -75,7 +76,7 @@ def test_MBR_10_approve_names_exact_draft(env, server, monkeypatch, capsys):
     r2 = queue_request(monkeypatch, label="Second question")
     wrong = r1.split("@")[0] + "@" + ("0" * 8 if not r1.endswith("0" * 8) else "1" * 8)
     assert cli.main(["outbox", "approve", wrong]) == 1
-    assert "내용이 바뀌었어요" in capsys.readouterr().out and server.contribution_posts() == []
+    assert "the text or its channels changed" in capsys.readouterr().out and server.contribution_posts() == []
     assert cli.main(["outbox", "approve", r1]) == 0
     posts = server.contribution_posts()
     assert len(posts) == 1 and posts[0]["body"]["proposals"][0]["object"]["new"]["label"] == "First question"
@@ -159,16 +160,15 @@ def test_MBR_10_no_auto_allow_installed(env):
 def test_MBR_10_switch_off_needs_tty(env, capsys, monkeypatch):
     """MBR-10: `settings set ask_before_send off` without a terminal (an agent's tool, a pipe) is refused and the
     file stays as it is; at a terminal, typing the word turns it off. Turning it on never needs a terminal."""
-    for by in ("command", "natural_language"):
-        assert cli.main(["settings", "set", "ask_before_send", "off", "--by", by]) == 2
-        assert "터미널에서 직접" in capsys.readouterr().out
-        assert member_config.load()["ask_before_send"] is True
-    assert commands.tty_confirm("prompt", "끄기") is False                  # pytest's stdin is not a terminal
-    monkeypatch.setattr(commands, "tty_confirm", lambda prompt, word: word == "끄기")
+    assert cli.main(["settings", "set", "ask_before_send", "off"]) == 2
+    assert "only by the member at their own terminal" in capsys.readouterr().out
+    assert member_config.load()["ask_before_send"] is True
+    assert commands.tty_confirm("prompt", "off") is False                  # pytest's stdin is not a terminal
+    monkeypatch.setattr(commands, "tty_confirm", lambda prompt, word: word == "off")
     assert cli.main(["settings", "set", "ask_before_send", "off"]) == 0
     assert member_config.load()["ask_before_send"] is False
     monkeypatch.setattr(commands, "tty_confirm", lambda *a: pytest.fail("no terminal needed to turn asking on"))
-    assert cli.main(["settings", "set", "ask_before_send", "on", "--by", "natural_language"]) == 0
+    assert cli.main(["settings", "set", "ask_before_send", "on"]) == 0
     assert member_config.load()["ask_before_send"] is True
 
 

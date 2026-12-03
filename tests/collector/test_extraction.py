@@ -297,9 +297,9 @@ def test_folder_switched_off_after_queueing_is_not_extracted(env, monkeypatch):
     led.db.execute("UPDATE runners SET backoff_until=0, failures=0")
     led.close()
     monkeypatch.setattr(extract, "call", f)
-    os.makedirs(os.path.join(env.nitro_home, "policies"), exist_ok=True)
+    os.makedirs(os.path.join(env.paddock_home, "policies"), exist_ok=True)
     json.dump({"projects": [{"root": env.project, "sharing": "off"}]},
-              open(os.path.join(env.nitro_home, "policies", "projects.json"), "w"))
+              open(os.path.join(env.paddock_home, "policies", "projects.json"), "w"))
     collector.run(baseline=0.0)
     assert f.calls == 0
 

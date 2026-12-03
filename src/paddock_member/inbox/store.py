@@ -1,7 +1,7 @@
 """The local Paddock inbox files and the session-start note. No network here: the hooks ask the
 server through `inbox/live.py` (which goes through `api.py`) and keep what it said in these files.
 
-Files (mode 600, under ~/.nitro/paddock/):
+Files (mode 600, under ~/.paddock/):
 - `inbox_summary.json`: `{"schema": 1, "checked_at": <unix time>, "new": int, "items": [preview]}`, written from
   `GET /v1/inbox/summary` (no side effect on the server) by the agent hooks (`inbox/live.py`) and the background
   collector run, and set to 0 (no previews) when the member opens the inbox. A preview is `{"id", "kind", "title",
@@ -17,6 +17,12 @@ Files (mode 600, under ~/.nitro/paddock/):
 - `inbox_pending.json`: `{"schema": 1, "replies": {<sha256 of connection and text>: {"key": <Idempotency-Key>, "at":
   <unix time>}}}`, a message whose sending ended without a known result (sent again with the same key, so it arrives
   once); removed when it is sent. Holds no message text.
+
+Every file but `inbox_pending.json` carries `"owner": {"token_fp", "member_id"}`: the fingerprint of the token the
+server answered (and its member, when that token is the login recorded in `account.json`). Readers treat a file whose
+owner is not the login recorded now as absent (`_owned`), so an answer that arrives for an earlier login (a hook
+request in flight while another member signs in) is never shown. `account.json` (`{"schema", "token_fp",
+"member_id"}`, no token) is written by `paddock login`; without it nothing cached is shown (fail closed).
 
 The note repeats while the summary says there are new items, at most once an hour, until the member runs
 `paddock inbox` (so a headless session that swallows one note does not hide the items). `paddock logout` deletes all
@@ -99,6 +105,61 @@ def live_path() -> str:
 
 def pending_path() -> str:
     return os.path.join(member_config.paddock_dir(), "inbox_pending.json")
+
+
+# --------------------------------------------------------------------------- whose copy it is
+
+def account_path() -> str:
+    return os.path.join(member_config.paddock_dir(), "account.json")
+
+
+def save_account(token_fp: str, member_id: str | None) -> None:
+    """The login of this Mac, written by `paddock login` right after the new token is in the Keychain:
+    `{"schema": 1, "token_fp": <fingerprint of that token>, "member_id": <the member it belongs to>}`. No token."""
+    member_config.write_json_atomic(account_path(), {"schema": SCHEMA, "token_fp": token_fp,
+                                                     "member_id": member_id if isinstance(member_id, str) else None})
+
+
+def current_account() -> dict | None:
+    raw = member_config.read_json(account_path())
+    if not isinstance(raw, dict) or not isinstance(raw.get("token_fp"), str) or not raw["token_fp"]:
+        return None
+    mid = raw.get("member_id")
+    return {"token_fp": raw["token_fp"], "member_id": mid if isinstance(mid, str) and mid else None}
+
+
+def owner_for(token_fp: str | None) -> dict:
+    """The owner stamped on what the server answered to the token with this fingerprint: that fingerprint, and the
+    member id when it is the token of the login recorded now (else unknown)."""
+    acct = current_account()
+    member = acct["member_id"] if acct and token_fp and acct["token_fp"] == token_fp else None
+    return {"token_fp": token_fp if isinstance(token_fp, str) and token_fp else None, "member_id": member}
+
+
+def _current_owner() -> dict:
+    acct = current_account()
+    return dict(acct) if acct else {"token_fp": None, "member_id": None}
+
+
+def _fetched_owner() -> dict:
+    """The default owner of a copy written after a request: the token that request carried in this thread
+    (`api.last_request_token_fp`), else the login recorded now."""
+    from .. import api
+    fp = api.last_request_token_fp()
+    return owner_for(fp) if fp else _current_owner()
+
+
+def _owned(raw: object) -> bool:
+    """True only when the file was written for the login recorded now: the same token, or the same known member. A
+    file of another member, of a token that is no longer this Mac's login, without an owner, or read while no login
+    is recorded is treated as absent (fail closed)."""
+    acct = current_account()
+    owner = raw.get("owner") if isinstance(raw, dict) else None
+    if acct is None or not isinstance(owner, dict):
+        return False
+    if owner.get("token_fp") and owner.get("token_fp") == acct["token_fp"]:
+        return True
+    return bool(acct["member_id"]) and owner.get("member_id") == acct["member_id"]
 
 
 def clean(value: object, limit: int, multiline: bool = False) -> str:
@@ -222,37 +283,43 @@ def normalize_thread(doc: object, connection_id: str) -> dict:
 
 # --------------------------------------------------------------------------- the inbox the member opened
 
-def save(items: list[dict], now: float | None = None) -> dict:
-    """The inbox the member just opened; the new-items count goes to 0 (the member has seen them)."""
+def save(items: list[dict], now: float | None = None, owner: dict | None = None) -> dict:
+    """The inbox the member just opened; the new-items count goes to 0 (the member has seen them). `owner`
+    (`owner_for(<fingerprint of the token that fetched it>)`) defaults to the token of this thread's last request
+    (`_fetched_owner`)."""
     now = float(now if now is not None else time.time())
-    doc = {"schema": SCHEMA, "fetched_at": now, "items": items,
+    owner = owner if owner is not None else _fetched_owner()
+    doc = {"schema": SCHEMA, "owner": owner, "fetched_at": now, "items": items,
            "unread": sum(1 for i in items if i.get("status") == "new")}
     member_config.write_json_atomic(inbox_path(), doc)
-    save_summary(0, now)
+    save_summary(0, now, owner=owner)
     return doc
 
 
 def load() -> dict | None:
-    """The stored inbox, items normalised again (the file may have been edited), or None when there is none."""
+    """The stored inbox, items normalised again (the file may have been edited), or None when there is none or it
+    belongs to another login (`_owned`)."""
     raw = member_config.read_json(inbox_path())
-    if not isinstance(raw, dict):
+    if not isinstance(raw, dict) or not _owned(raw):
         return None
     return {"fetched_at": _time(raw.get("fetched_at")), "items": normalize(raw)}
 
 
 # --------------------------------------------------------------------------- the new-items count
 
-def save_summary(new: int, now: float | None = None, items: object = None) -> None:
-    """The count of new items and their previews (cleaned here; none when the count is 0)."""
+def save_summary(new: int, now: float | None = None, items: object = None, owner: dict | None = None) -> None:
+    """The count of new items and their previews (cleaned here; none when the count is 0), stamped with `owner`
+    (default: the token of this thread's last request, `_fetched_owner`)."""
     new = max(0, int(new))
-    member_config.write_json_atomic(summary_path(), {"schema": SCHEMA, "new": new,
+    owner = owner if owner is not None else _fetched_owner()
+    member_config.write_json_atomic(summary_path(), {"schema": SCHEMA, "owner": owner, "new": new,
                                                      "checked_at": float(now if now is not None else time.time()),
                                                      "items": normalize_previews(items) if new else []})
 
 
 def load_summary() -> dict | None:
     raw = member_config.read_json(summary_path())
-    if not isinstance(raw, dict):
+    if not isinstance(raw, dict) or not _owned(raw):
         return None
     new = raw.get("new")
     new = new if isinstance(new, int) and not isinstance(new, bool) and 0 <= new < 10_000 else 0
@@ -269,7 +336,7 @@ def take_new_previews(session_key: str, previews: list[dict], now: float | None 
     already got (after a compaction its context is gone)."""
     now = float(now if now is not None else time.time())
     raw = member_config.read_json(injected_path())
-    sessions = raw.get("sessions") if isinstance(raw, dict) and isinstance(raw.get("sessions"), dict) else {}
+    sessions = raw.get("sessions") if _owned(raw) and isinstance(raw.get("sessions"), dict) else {}
     key = clean(session_key, 200) or "-"
     entry = sessions.get(key) if isinstance(sessions.get(key), dict) and not reset else {}
     done = [i for i in entry.get("ids", []) if isinstance(i, str)] if isinstance(entry.get("ids"), list) else []
@@ -278,7 +345,7 @@ def take_new_previews(session_key: str, previews: list[dict], now: float | None 
         sessions[key] = {"at": now, "ids": (done + [p["id"] for p in fresh])[-200:]}
         keep = sorted((k for k, v in sessions.items() if isinstance(v, dict)),
                       key=lambda k: _time(sessions[k].get("at")) or 0.0)[-MAX_SESSIONS:]
-        member_config.write_json_atomic(injected_path(), {"schema": SCHEMA,
+        member_config.write_json_atomic(injected_path(), {"schema": SCHEMA, "owner": _current_owner(),
                                                           "sessions": {k: sessions[k] for k in keep}})
     return fresh
 
@@ -287,7 +354,7 @@ def take_new_previews(session_key: str, previews: list[dict], now: float | None 
 
 def load_live() -> dict:
     raw = member_config.read_json(live_path())
-    raw = raw if isinstance(raw, dict) else {}
+    raw = raw if isinstance(raw, dict) and _owned(raw) else {}
     hook = raw.get("last_hook") if isinstance(raw.get("last_hook"), dict) else None
     return {"last_try_at": _time(raw.get("last_try_at")), "last_ok_at": _time(raw.get("last_ok_at")),
             "last_result": clean(raw.get("last_result"), 40) or None,
@@ -295,8 +362,9 @@ def load_live() -> dict:
                           "at": _time(hook.get("at"))} if hook else None}
 
 
-def save_live(doc: dict) -> None:
-    member_config.write_json_atomic(live_path(), {"schema": SCHEMA, **doc})
+def save_live(doc: dict, owner: dict | None = None) -> None:
+    member_config.write_json_atomic(live_path(), {"schema": SCHEMA, **doc,
+                                                  "owner": owner if owner is not None else _current_owner()})
 
 
 def session_note(commit: bool = True, now: float | None = None) -> str | None:
@@ -308,17 +376,20 @@ def session_note(commit: bool = True, now: float | None = None) -> str | None:
     if not s or s["new"] <= 0:
         return None
     raw = member_config.read_json(note_path())
-    last = _time(raw.get("last_note_at")) if isinstance(raw, dict) else None
+    last = _time(raw.get("last_note_at")) if _owned(raw) else None
     if last is not None and 0 <= now - last < NOTE_EVERY_SECONDS:
         return None
     if commit:
-        member_config.write_json_atomic(note_path(), {"schema": SCHEMA, "last_note_at": float(now)})
+        member_config.write_json_atomic(note_path(), {"schema": SCHEMA, "owner": _current_owner(),
+                                                      "last_note_at": float(now)})
     return NOTE.format(n=s["new"])
 
 
 def clear() -> None:
-    """Remove every local inbox file (`paddock logout`)."""
+    """Remove every local inbox file and the recorded login (`paddock logout`, and a new login before it records
+    itself)."""
     for path in (inbox_path(), summary_path(), note_path(), injected_path(), live_path(), pending_path(),
+                 account_path(),
                  os.path.join(member_config.paddock_dir(), "inbox_noted.json")):
         try:
             os.unlink(path)

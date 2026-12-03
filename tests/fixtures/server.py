@@ -10,6 +10,7 @@ holds the answer back),
 "confirmed_in_terminal": true} or {"response", "member_words": 1-500, "session_ref"?} (M4-32: relayed by the
 member's agent); 200 {"status": "recorded"}, 409 invalid_state, 400 confirmation_required),
 `PUT /v1/me/contact` ({"text": <=200} -> {"contact_text"}) and `contact_text` in `GET /v1/me`.
+`PUT /v1/me/card-types` ({types: {<field>: bool}} + one confirmation; changes `sharing_scope` in `GET /v1/me`).
 Messages between connected members (M4-32 contract): `POST /v1/connections/{id}/messages` ({"text": 1-2000,
 "member_words"?, "session_ref"?}, Idempotency-Key; 201 {"message_id"}, 404 not_found for anyone outside the
 connection or an unknown id, 409 connection_closed, 422 secret_detected, 429 rate_limited), `GET
@@ -19,11 +20,12 @@ connection or an unknown id, 409 connection_closed, 422 secret_detected, 429 rat
 as a kind `message` item.
 Login, devices and profile (identity-and-groups §3.2, §3.5, §12, §14; the M11-02 contract block; bodies of
 `paddock/core/contracts/identity_api.py`): `POST /v1/auth/login/start` (no auth needed; a valid Bearer token is the
-claim of an earlier member; 503 `login.closed` while `login_open` is False), `POST /v1/auth/login/poll` (body
+same-device proof, ADR-023 [023.3]: the login still ends as the member of the signed-in identity, `login_member`, and
+`same_device` records whether the token was that member's; 503 `login.closed` while `login_open` is False), `POST /v1/auth/login/poll` (body
 {poll_token, notice_version, consent}; 409 `login.notice_outdated` for another version or digest, 422 `invalid_input`
 for a consent of neither shape, 410 `login.expired` for an unknown or ended poll token; then the next step of
 `poll_plan`: `pending` 428, `("slow_down", n)` 429 {interval: n}, `denied` / `email_unverified` 403,
-`identity_conflict` 409, `expired` 410, `unavailable` 503 `login.provider_unavailable`, `ok` 200 {token, member,
+`expired` 410, `unavailable` 503 `login.provider_unavailable`, `ok` 200 {token, member,
 needs_handle, handle_suggestion?} once), `POST /v1/auth/logout`, `GET /v1/me/devices`, `POST
 /v1/me/devices/{id}/revoke`, `GET /v1/me/profile`, `PATCH /v1/me/profile` (Idempotency-Key, one confirmation: 400
 `confirmation_required` / 422 for both; 409 `profile.handle_taken`, 422 `profile.secret_detected`, 422 `invalid_input`).
@@ -65,10 +67,10 @@ from paddock_member.local import secrets
 MEMBER_A = "11111111-1111-4111-8111-111111111111"
 MEMBER_B = "22222222-2222-4222-8222-222222222222"
 MEMBER_NEW = "33333333-3333-4333-8333-333333333333"
-# The server's notice v2 digest (paddock/core/contracts/notice.py NOTICE_V2_DIGEST), written here so that the client's
+# The server's notice v3 digest (paddock/core/contracts/notice.py NOTICE_DIGEST, summary + full), written here so that the client's
 # own copy of the notice is checked against the server's value, not against itself.
-SERVER_NOTICE_VERSION = 2
-SERVER_NOTICE_DIGEST = "d80bf80ac9515550"
+SERVER_NOTICE_VERSION = 3
+SERVER_NOTICE_DIGEST = "37f3d38f660398b4"
 HANDLE_RULE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$")
 RESERVED_HANDLES = {"admin", "paddock", "operator", "system", "support", "help", "me", "everyone"}
 VERIFICATION_URI = "https://login.paddock.test/device"
@@ -108,6 +110,8 @@ class FakeServer:
         self.next_token: str | None = None
         self.needs_handle = True
         self.handle_suggestion: str | None = "avery-sample"
+        self.login_member = MEMBER_NEW          # the member of the identity that signs in at the provider
+        self.same_device: list[bool] = []       # per finished login: did login/start carry that member's own token
         self.attempts: dict[str, dict] = {}     # poll_token -> {"state", "polls", "claim", "label", "consent"}
         self.devices: dict[str, dict] = {}      # token -> {"credential_id", "label", "created_at", "expires_at"}
         self.revoked: list[str] = []
@@ -179,6 +183,8 @@ class FakeServer:
                     return self._devices(method, member, token)
                 if self.path == "/v1/me/profile":
                     return self._profile(method, member, body, rec["headers"])
+                if method == "PUT" and self.path == "/v1/me/card-types":
+                    return self._card_types(body, rec["headers"])
                 if method == "GET" and self.path == "/v1/me":
                     mine = [{"contribution_id": cid, "sharing_category": "solved", "state": "pending_check",
                              "kind": "contribute", "created_at": "2026-12-02T00:00:00Z", "revisions": [],
@@ -250,6 +256,31 @@ class FakeServer:
                     return self._send(202, {"contribution_id": cid, "state": "retracted", "in_flight_receipts": []})
                 return self._error(404, "not_found")
 
+            def _card_types(self, body, headers):
+                """`PUT /v1/me/card-types` (identity-and-groups §11.2, §12; M11-20): `types` of the server's card type
+                fields, exactly one confirmation, an Idempotency-Key. Answers `{display, data: {card_types}}`."""
+                if not headers.get("idempotency-key"):
+                    return self._lerr(422, "invalid_input", "invalid_input")
+                if not isinstance(body, dict):
+                    return self._lerr(422, "invalid_input", "invalid_input")
+                words = body.get("member_words")
+                terminal = body.get("confirmed_in_terminal") is True
+                if words is None and not terminal:
+                    return self._lerr(400, "invalid_input", "confirmation_required")
+                if words is not None and terminal or set(body) - {"types", "member_words", "session_ref",
+                                                                 "confirmed_in_terminal"}:
+                    return self._lerr(422, "invalid_input", "invalid_input")
+                types = body.get("types")
+                if not isinstance(types, dict) or not types or any(
+                        k not in server.categories or not isinstance(v, bool) for k, v in types.items()):
+                    return self._lerr(422, "invalid_input", "invalid_input")
+                with server.lock:
+                    server.categories.update(types)
+                    now = dict(server.categories)
+                return self._send(200, {"display": {"title": "Card types updated", "body": "", "quoted": [],
+                                                    "facts": [], "items": [], "actions": []},
+                                        "data": {"card_types": now}})
+
             def _lerr(self, status, code, message_code, details=None):
                 self._send(status, {"error": {"code": code, "message_code": message_code, "details": details or {}}})
 
@@ -303,7 +334,6 @@ class FakeServer:
                     simple = {"pending": (428, "forbidden", "login.pending", None),
                               "denied": (403, "forbidden", "login.denied", "denied"),
                               "email_unverified": (403, "forbidden", "login.email_unverified", "failed"),
-                              "identity_conflict": (409, "forbidden", "login.identity_conflict", "failed"),
                               "expired": (410, "not_found", "login.expired", "expired"),
                               "unavailable": (503, "unavailable", "login.provider_unavailable", None)}
                     if step in simple:
@@ -314,7 +344,8 @@ class FakeServer:
                     attempt["state"] = "succeeded"
                     token = server.next_token or "pdt_" + py_secrets.token_urlsafe(32)
                     server.next_token = None
-                    member = attempt["claim"] or MEMBER_NEW
+                    member = server.login_member                  # never the claim's member (no linking)
+                    server.same_device.append(attempt["claim"] == member)
                     server.members[token] = member
                     server.devices[token] = {"credential_id": str(uuid.uuid4()), "label": attempt["label"],
                                              "created_at": "2026-12-03T00:00:00Z", "expires_at": "2027-03-03T00:00:00Z"}
@@ -336,11 +367,11 @@ class FakeServer:
                     mine = [(t, d) for t, d in server.devices.items() if server.members.get(t) == member]
                 if method == "GET" and self.path == "/v1/me/devices":
                     devices = [{**d, "current": t == token} for t, d in mine]
-                    display = {"title": "내 기기", "body": f"로그인한 기기 {len(devices)}대",
+                    display = {"title": "Your devices", "body": f"{len(devices)} device(s) logged in",
                                "quoted": [], "facts": [], "actions": [],
                                "items": [{"title": d["label"] or "-", "body": "", "quoted": [], "items": [],
-                                          "facts": [{"label": "로그인", "value": d["created_at"]}]
-                                          + ([{"label": "이 기기", "value": "예"}] if d["current"] else []),
+                                          "facts": [{"label": "Logged in", "value": d["created_at"]}]
+                                          + ([{"label": "This Mac", "value": "yes"}] if d["current"] else []),
                                           "actions": []} for d in devices]}
                     return self._send(200, {"display": display, "data": {"devices": devices}})
                 segs = self.path.split("/")              # ["", "v1", "me", "devices", id, "revoke"]
@@ -387,12 +418,12 @@ class FakeServer:
                 elif method != "GET":
                     return self._error(404, "not_found")
                 facts = [{"label": "handle", "value": f"@{prof['handle']}" if prof["handle"] else "-"},
-                         {"label": "이름", "value": prof["display_name"] or "-"},
-                         {"label": "숨김", "value": "예" if prof["profile_hidden"] else "아니요"}]
+                         {"label": "Name", "value": prof["display_name"] or "-"},
+                         {"label": "Hidden", "value": "yes" if prof["profile_hidden"] else "no"}]
                 quoted = [{"by": "member", "text": prof["bio"], "flag": None}] if prof["bio"] else []
-                display = {"title": "내 프로필", "body": "같은 그룹 멤버에게 보이는 프로필이에요.", "quoted": quoted,
+                display = {"title": "Your profile", "body": "Members of your channels see this profile.", "quoted": quoted,
                            "facts": facts, "items": [],
-                           "actions": [{"label": "한 줄 소개 바꾸기", "command": "paddock profile set --bio"}]}
+                           "actions": [{"label": "Change bio", "command": "paddock profile set --bio"}]}
                 data = {**prof, "bio_state": "pending_check" if prof["bio"] else None,
                         "email": "avery@example.test"}
                 return self._send(200, {"display": display, "data": data})
@@ -579,10 +610,11 @@ MINE_HAS_GROUP_ID = True
 """`GET /v1/groups/mine` gives each group's `group_id`. The merged server model (`MyGroupV1`) does not have it yet: the
 client needs it to send `audience_group_ids` (a proposed Spec addition); without it the client falls back to the
 server's default audience. Tests set `server.g.mine_has_group_id = False` for that case."""
-PUBLIC_SENTENCE = "소개 글은 이 그룹을 찾는 모든 사람에게 보입니다. 운영자는 규칙에 어긋나는 그룹을 숨길 수 있습니다."
+PUBLIC_SENTENCE = ("The channel description is shown to everyone who finds the channel. Paddock operators can hide a "
+                   "channel that breaks the rules.")
 _SLUG = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$")
 _KEY = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:/@+\-]{0,199}$")
-POLICY_LABELS = {"open": "공개", "request": "요청 후 승인", "invite": "비공개"}
+POLICY_LABELS = {"open": "Open", "request": "Request to join", "invite": "Invite only"}
 
 
 def block(title: str, body: str = "", quoted=(), facts=(), items=(), actions=()) -> dict:
@@ -665,22 +697,22 @@ class FakeGroups:
     def _view(self, g: dict, member: str) -> tuple[int, dict]:
         role = self._role(g, member)
         admins = sorted(self.handle(m) or "-" for m, v in g["members"].items() if v["role"] in ("owner", "admin"))
-        facts = [("방식", POLICY_LABELS[g["policy"]]), ("멤버", f"{len(g['members'])}명"), ("시작", "2026-12"),
-                 ("관리자", ", ".join(f"@{h}" for h in admins) or "-")]
+        facts = [("Joining", POLICY_LABELS[g["policy"]]), ("Members", f"{len(g['members'])}"), ("Started", "2026-12"),
+                 ("Admins", ", ".join(f"@{h}" for h in admins) or "-")]
         data = {"slug": g["slug"], "policy": g["policy"], "member_count": len(g["members"]),
                 "created_at": "2026-12-01T00:00:00+00:00", "admins": admins,
                 "topics": {"view": "outsider", "topics": [], "looking_for": [], "small": True,
                            "member_count": len(g["members"])}}
         quoted = [{"by": "group_admin", "text": g["intro"], "flag": g["intro_flag"]}]
         if role is None:
-            actions = [("가입 요청", f"paddock groups request {g['slug']}")] if g["policy"] == "request" else \
-                [("들어가기", f"paddock groups join {g['slug']}")]
-            body = "아직 내 그룹이 아니라 멤버 이름과 카드는 보이지 않아요."
+            actions = [("Ask to join", f"paddock channels request {g['slug']}")] if g["policy"] == "request" else \
+                [("Join", f"paddock channels join {g['slug']}")]
+            body = "You are not in this channel, so member names and cards are not shown."
         else:
             data.update(role=role, sharing_mode=g["members"][member]["sharing_mode"], revision=g["revision"])
-            actions = [("멤버 보기", f"paddock groups members {g['slug']}"),
-                       ("나가기", f"paddock groups leave {g['slug']}")]
-            body = f"내 역할: {role}"
+            actions = [("Members", f"paddock channels members {g['slug']}"),
+                       ("Leave", f"paddock channels leave {g['slug']}")]
+            body = f"Your role: {role}"
         return 200, answer(block(f"{g['name']} (@{g['slug']})", body, quoted, facts, actions=actions), data)
 
     def _confirmation(self, body: object, headers: dict) -> tuple[int, dict] | None:
@@ -720,7 +752,7 @@ class FakeGroups:
                 return gerror("groups.invite_unavailable", 410, "not_found")
             status, doc = self._view(self.groups[slug], member)
             if self._role(self.groups[slug], member) is None:
-                doc["display"]["actions"] = [{"label": "들어가기", "command": f"paddock groups join {slug}"}]
+                doc["display"]["actions"] = [{"label": "Join", "command": f"paddock channels join {slug}"}]
             return status, doc
         if path == "/v1/groups/mine" and method == "GET":
             out, items = [], []
@@ -733,30 +765,30 @@ class FakeGroups:
                     if self.mine_has_group_id:
                         row["group_id"] = g["group_id"]
                     out.append(row)
-                    items.append(block(f"{g['name']} (@{g['slug']})", f"{m['role']} · 공유 {m['sharing_mode']}",
-                                       actions=[("자세히", f"paddock groups show {g['slug']}")]))
+                    items.append(block(f"{g['name']} (@{g['slug']})", f"{m['role']} · sharing {m['sharing_mode']}",
+                                       actions=[("Details", f"paddock channels show {g['slug']}")]))
             waiting = [{"slug": g["slug"], "state": "pending", "created_at": "2026-12-02T00:00:00+00:00"}
                        for g in self.groups.values() for r in g["requests"]
                        if r["member"] == member and r["state"] == "pending"]
-            return 200, answer(block(f"내 그룹 {len(out)}개", items=items,
-                                     facts=[("대기 중인 내 요청", ", ".join(f"@{w['slug']}" for w in waiting) or "없음")]),
+            return 200, answer(block(f"Your channels: {len(out)}", items=items,
+                                     facts=[("Your waiting requests", ", ".join(f"@{w['slug']}" for w in waiting) or "none")]),
                                {"groups": out, "requests": waiting})
         if path == "/v1/groups" and method == "GET":
             q = (query.get("q") or "").lower()
             found = [g for g in self.groups.values() if g["policy"] != "invite" and (not q or q in g["name"].lower())]
-            items = [block(f"{g['name']} (@{g['slug']})", f"{POLICY_LABELS[g['policy']]} · 멤버 {len(g['members'])}",
+            items = [block(f"{g['name']} (@{g['slug']})", f"{POLICY_LABELS[g['policy']]} · members {len(g['members'])}",
                            [{"by": "group_admin", "text": g["intro"], "flag": g["intro_flag"]}],
-                           actions=[("자세히", f"paddock groups show {g['slug']}")]) for g in found]
+                           actions=[("Details", f"paddock channels show {g['slug']}")]) for g in found]
             data = {"groups": [{"slug": g["slug"], "policy": g["policy"], "member_count": len(g["members"]),
                                 "created_at": "2026-12-01T00:00:00+00:00"} for g in found], "next_cursor": None}
-            return 200, answer(block(f"Paddock 그룹 · {len(items)}개", items=items), data)
+            return 200, answer(block(f"Paddock channels · {len(items)}", items=items), data)
         if path == "/v1/groups" and method == "POST":
             slug = body.get("slug")
             if slug in self.groups:
                 return gerror("groups.slug_taken", 409)
             g = self.add(slug, body.get("name"), body.get("policy") or "request", body.get("intro"), {member: "owner"})
-            return 201, answer(block(f"그룹을 만들었어요: {g['name']} (@{slug})", "나는 owner예요.",
-                                     actions=[("초대 링크", f"paddock groups invite {slug}")]),
+            return 201, answer(block(f"Channel created: {g['name']} (@{slug})", "You are its admin (creator).",
+                                     actions=[("Invite link", f"paddock channels invite {slug}")]),
                                {"slug": slug, "revision": 1})
         slug = parts[0] if parts else ""
         rest = "/".join(parts[1:])
@@ -785,12 +817,12 @@ class FakeGroups:
                 if body.get(k) is not None:
                     g[k] = body[k]
             g["revision"] += 1
-            return 200, answer(block(f"그룹을 고쳤어요: {g['name']} (@{slug})"), {"slug": slug, "revision": g["revision"]})
+            return 200, answer(block(f"Channel updated: {g['name']} (@{slug})"), {"slug": slug, "revision": g["revision"]})
         if rest == "topics":
             view = "member" if role else "outsider"
             topics = [{"node_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "name": "agent evaluation", "type": "Topic",
                        "member_count": 3, "members": ["avery", "rowan"] if role else [], "narrower": []}]
-            return 200, answer(block(f"{g['name']} 주제 지도", facts=[("agent evaluation", "3명")]),
+            return 200, answer(block(f"{g['name']} topic map", facts=[("agent evaluation", "3 members")]),
                                {"view": view, "topics": topics, "looking_for": [], "small": False,
                                 "member_count": len(g["members"])})
         if rest == "members":
@@ -799,34 +831,34 @@ class FakeGroups:
                 prof = self.server.profile_of(m)
                 quoted = [{"by": "member", "text": prof["bio"], "flag": None}] if prof.get("bio") else []
                 items.append(block(f"@{prof['handle']} · {prof['display_name']}", quoted=quoted,
-                                   facts=[("만드는 중", "agent evaluation")],
-                                   actions=[("한 사람 보기", f"paddock groups member {slug} @{prof['handle']}")]))
-            return 200, answer(block(f"{g['name']} · 멤버 {len(items)}명", items=items),
+                                   facts=[("building", "agent evaluation")],
+                                   actions=[("Profile", f"paddock channels member {slug} @{prof['handle']}")]))
+            return 200, answer(block(f"{g['name']} · {len(items)} members", items=items),
                                {"slug": slug, "members": [{"handle": self.handle(m), "role": v["role"]}
                                                           for m, v in g["members"].items()]})
         if rest.startswith("members/") and method == "GET":
             other = self.member_by_handle(rest.split("/", 1)[1])
             if other is None or other not in g["members"]:
                 return gerror(*NOT_FOUND)
-            return 200, answer(block(f"@{self.handle(other)}", facts=[("만드는 중", "agent evaluation")]),
+            return 200, answer(block(f"@{self.handle(other)}", facts=[("building", "agent evaluation")]),
                                {"handle": self.handle(other), "profile": self.summary})
         if rest == "request-preview":
-            return 200, answer(block(f"관리자에게 이렇게 보여요: {g['name']} (@{slug})",
-                                     facts=[("주제 요약", self._summary_line())]),
+            return 200, answer(block(f"What the admins see: {g['name']} (@{slug})",
+                                     facts=[("Topic summary", self._summary_line())]),
                                {"summary": self.summary, "summary_digest": self.summary_digest()})
         if rest == "leave-preview":
             n = self.leave_numbers
-            return 200, answer(block(f"@{slug}에서 나가면", facts=[("이 그룹에만 공유한 카드", str(n["cards_only_here"])),
-                                                              ("이 그룹에 공유한 카드", str(n["cards_shared_here"])),
-                                                              ("거둬지는 소개", str(n["pending_intros"]))]), dict(n))
+            return 200, answer(block(f"If you leave @{slug}", facts=[("Cards shared only here", str(n["cards_only_here"])),
+                                                              ("Cards shared here", str(n["cards_shared_here"])),
+                                                              ("Introductions withdrawn", str(n["pending_intros"]))]), dict(n))
         if rest == "requests" and method == "GET":
             pending = [r for r in g["requests"] if r["state"] == "pending"]
             items = [block(f"@{self.handle(r['member'])}", quoted=[{"by": "requester", "text": r["note"],
                                                                      "flag": r.get("flag")}],
-                           actions=[("승인", f"paddock groups approve {slug} @{self.handle(r['member'])}"),
-                                    ("거절", f"paddock groups deny {slug} @{self.handle(r['member'])}")])
+                           actions=[("Accept", f"paddock channels approve {slug} @{self.handle(r['member'])}"),
+                                    ("Decline", f"paddock channels deny {slug} @{self.handle(r['member'])}")])
                      for r in pending]
-            return 200, answer(block(f"{g['name']} · 대기 중인 요청 {len(items)}건", items=items),
+            return 200, answer(block(f"{g['name']} · {len(items)} waiting request(s)", items=items),
                                {"slug": slug, "requests": [{"request_id": r["request_id"],
                                                             "handle": self.handle(r["member"]),
                                                             "created_at": "2026-12-02T00:00:00+00:00",
@@ -851,13 +883,13 @@ class FakeGroups:
                 return gerror("groups.summary_changed", 409, summary_digest=self.summary_digest())
             g["requests"].append({"request_id": str(uuid.uuid4()), "member": member, "note": body.get("note"),
                                   "share_profile": bool(body.get("share_profile")), "state": "pending"})
-            return 201, answer(block(f"가입 요청을 보냈어요: {g['name']}",
-                                     actions=[("취소", f"paddock groups cancel {slug}")]), {"slug": slug})
+            return 201, answer(block(f"Join request sent: {g['name']}",
+                                     actions=[("Cancel", f"paddock channels cancel {slug}")]), {"slug": slug})
         if rest == "requests/mine" and method == "DELETE":
             for r in g["requests"]:
                 if r["member"] == member and r["state"] == "pending":
                     r["state"] = "cancelled"
-            return 200, answer(block(f"가입 요청을 취소했어요: {g['name']}"), {"slug": slug})
+            return 200, answer(block(f"Join request cancelled: {g['name']}"), {"slug": slug})
         if rest.startswith("requests/") and rest.endswith("/decide"):
             rid = rest.split("/")[1]
             r = next((r for r in g["requests"] if r["request_id"] == rid), None)
@@ -868,33 +900,33 @@ class FakeGroups:
             r["state"] = "approved" if body.get("decision") == "approve" else "denied"
             if r["state"] == "approved":
                 g["members"][r["member"]] = {"role": "member", "sharing_mode": "auto"}
-            return 200, answer(block(f"@{self.handle(r['member'])} {'승인' if r['state'] == 'approved' else '마감'}"),
+            return 200, answer(block(f"@{self.handle(r['member'])} {'accepted' if r['state'] == 'approved' else 'closed'}"),
                                {"slug": slug, "request_id": rid})
         if rest == "join":
             if role is not None:
-                return 200, answer(block(f"{g['name']}에 들어왔어요"), {"slug": slug, "member_count": len(g["members"])})
+                return 200, answer(block(f"Joined {g['name']}"), {"slug": slug, "member_count": len(g["members"])})
             code = body.get("invite_code")
             invited = any(i.get("invitee") == member for i in g["invites"].values())
             if code is None and not invited and g["policy"] != "open":
                 return gerror("groups.use_request", 409) if g["policy"] == "request" else gerror(*NOT_FOUND)
             g["members"][member] = {"role": "member", "sharing_mode": "auto"}
-            return 200, answer(block(f"{g['name']} (@{slug})에 들어왔어요 · 멤버 {len(g['members'])}명",
-                                     "지금 가진 카드를 이 그룹에도 공유할까요?",
-                                     actions=[("카드 공유", f"paddock groups share-existing {slug}"),
-                                              ("멤버 보기", f"paddock groups members {slug}")]),
+            return 200, answer(block(f"Joined {g['name']} (@{slug}) · {len(g['members'])} members",
+                                     "Share your existing cards here too?",
+                                     actions=[("Share my cards", f"paddock channels share-existing {slug}"),
+                                              ("Members", f"paddock channels members {slug}")]),
                                {"slug": slug, "member_count": len(g["members"])})
         if rest == "leave":
             if role == "owner" and sum(1 for v in g["members"].values() if v["role"] == "owner") == 1:
                 return gerror("groups.last_owner", 409)
             g["members"].pop(member, None)
-            return 200, answer(block(f"{g['name']}에서 나왔어요"), {"slug": slug})
+            return 200, answer(block(f"Left {g['name']}"), {"slug": slug})
         if rest == "invites" and method == "GET":
             out = [{"invite_id": iid, "kind": "handle" if i.get("invitee") else "link",
                     "expires_at": "2026-12-09T00:00:00+00:00", "uses": 0, "max_uses": i["max_uses"],
                     "invitee_handle": self.handle(i["invitee"]) if i.get("invitee") else None}
                    for iid, i in g["invites"].items()]
-            return 200, answer(block(f"{g['name']} · 열린 초대 {len(out)}개",
-                                     items=[block("초대", facts=[("ID", o["invite_id"])]) for o in out]),
+            return 200, answer(block(f"{g['name']} · {len(out)} open invite(s)",
+                                     items=[block("Invite", facts=[("ID", o["invite_id"])]) for o in out]),
                                {"slug": slug, "invites": out})
         if rest == "invites" and method == "POST":
             iid = str(uuid.uuid4())
@@ -903,28 +935,29 @@ class FakeGroups:
                 if invitee is None:
                     return gerror(*NOT_FOUND)
                 g["invites"][iid] = {"invitee": invitee, "max_uses": 1}
-                return 201, answer(block(f"@{body['invitee_handle']}님을 {g['name']}에 초대했어요"),
+                return 201, answer(block(f"Invited @{body['invitee_handle']} to {g['name']}"),
                                    {"invite_id": iid, "link": None, "expires_at": "2026-12-09T00:00:00+00:00"})
             code = "pdg_" + py_secrets.token_urlsafe(16)
             self.codes[code] = slug
             g["invites"][iid] = {"max_uses": body.get("max_uses") or 25, "code": code}
             link = f"{self.server.url}/j/{code}"
-            return 201, answer(block(f"초대 링크 ({body.get('expires_days') or 7}일, {g['invites'][iid]['max_uses']}회): "
-                                     f"{link}", "이 링크는 한 번만 보여요. 받는 사람만 보게 전해 주세요.",
-                                     actions=[("링크 목록", f"paddock groups invites {slug}")]),
+            return 201, answer(block(f"Invite link ({body.get('expires_days') or 7} days, {g['invites'][iid]['max_uses']} uses): "
+                                     f"{link}", "This link is shown only once. Send it only to the people you invite: "
+                                     "their agent does the rest.",
+                                     actions=[("Open invites", f"paddock channels invites {slug}")]),
                                {"invite_id": iid, "link": link, "expires_at": "2026-12-09T00:00:00+00:00"})
         if rest.startswith("invites/") and method == "DELETE":
             revoked = g["invites"].pop(rest.split("/")[1], None)
             if revoked is None:
                 return gerror(*NOT_FOUND)
             self.codes.pop(revoked.get("code") or "", None)
-            return 200, answer(block("초대를 회수했어요"), {"slug": slug, "invite_id": rest.split("/")[1]})
+            return 200, answer(block("Invite revoked"), {"slug": slug, "invite_id": rest.split("/")[1]})
         if rest.startswith("members/") and rest.endswith("/remove"):
             other = self.member_by_handle(rest.split("/")[1])
             if other is None or other not in g["members"]:
                 return gerror(*NOT_FOUND)
             g["members"].pop(other)
-            return 200, answer(block(f"@{rest.split('/')[1]} 내보냈어요"), {"slug": slug})
+            return 200, answer(block(f"Removed @{rest.split('/')[1]}"), {"slug": slug})
         if rest.startswith("members/") and rest.endswith("/role"):
             if role != "owner":
                 return gerror("groups.forbidden", 403)
@@ -932,24 +965,24 @@ class FakeGroups:
             if other is None or other not in g["members"]:
                 return gerror(*NOT_FOUND)
             g["members"][other]["role"] = body.get("role")
-            return 200, answer(block(f"@{rest.split('/')[1]} 역할: {body.get('role')}"), {"slug": slug})
+            return 200, answer(block(f"@{rest.split('/')[1]} role: {body.get('role')}"), {"slug": slug})
         if rest == "sharing":
             g["members"][member]["sharing_mode"] = body.get("mode")
-            return 200, answer(block(f"@{slug} 공유 설정: {body.get('mode')}"), {"slug": slug, "mode": body.get("mode")})
+            return 200, answer(block(f"@{slug} channel sharing: {body.get('mode')}"), {"slug": slug, "mode": body.get("mode")})
         if rest == "share-existing":
-            return 200, answer(block(f"@{slug}에 기존 카드 2개를 공유했어요"), {"added": 2})
+            return 200, answer(block(f"Shared 2 existing cards with @{slug}"), {"added": 2})
         if rest == "connect":
             other = self.member_by_handle(body.get("handle") or "")
             if other is None or other not in g["members"]:
                 return gerror(*NOT_FOUND)
-            return 200, answer(block(f"@{body['handle']}에게 소개를 청했어요"), {"status": "sent"})
+            return 200, answer(block(f"Introduction request sent to @{body['handle']}"), {"status": "sent"})
         return gerror(*NOT_FOUND)
 
     def _summary_line(self) -> str:
-        labels = {"building": "만드는 중", "exploring": "탐구", "looking_for": "찾는 중", "can_help_with": "도울 수 있음",
-                  "solved": "해결"}
+        labels = {"building": "building", "exploring": "exploring", "looking_for": "looking for",
+                  "can_help_with": "can help with", "solved": "solved"}
         parts = [f"{labels[k]} {', '.join(t['name'] for t in v)}" for k, v in self.summary.items() if v]
-        return " · ".join(parts) or "아직 없어요"
+        return " · ".join(parts) or "none yet"
 
     def group_writes(self, suffix: str = "") -> list[dict]:
         return [w for w in self.writes if w["path"].endswith(suffix)]
