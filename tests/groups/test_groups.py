@@ -1,6 +1,6 @@
 """GRP_22: `paddock channels` against the fake server. Every command draws the server's display shape without per-kind
-code; every change runs only with the member's words (`--said`) or at the member's own terminal, and with neither makes
-no request at all; `join <link>` shows the preview first and never contacts the link's host or opens a browser;
+code; routine changes go without a confirmation, and the ones that widen sharing run only with the member's words
+(`--said`) or at the member's own terminal, and with neither make no request at all; `join <link>` shows the preview first and never contacts the link's host or opens a browser;
 `leave` shows the numbers first; a changed topic summary is confirmed again; secret-looking text never leaves the Mac.
 MBR_13: the channel routes (server `/v1/groups`) refuse redirects."""
 from __future__ import annotations
@@ -126,12 +126,17 @@ def test_GRP_22_real_answers_drawn(world, capsys):
 
 # ------------------------------------------------------------------------------------------------- changes
 
+# Changes that widen sharing: they still need the member's words or their terminal.
 WRITES = [
+    (["channels", "join", "beta"], "POST /v1/groups/beta/join"),
+    (["channels", "share-existing", "alpha"], "POST /v1/groups/alpha/share-existing"),
+    (["channels", "sharing", "alpha", "auto"], "PUT /v1/groups/alpha/sharing"),
+]
+# Routine changes: no confirmation needed (a confirmation that comes is sent).
+ROUTINE = [
     (["channels", "request", "gamma", "--note", "I build synthetic eval harnesses"], "POST /v1/groups/gamma/requests"),
     (["channels", "cancel", "gamma"], "DELETE /v1/groups/gamma/requests/mine"),
-    (["channels", "join", "beta"], "POST /v1/groups/beta/join"),
     (["channels", "leave", "beta"], "POST /v1/groups/beta/leave"),
-    (["channels", "share-existing", "alpha"], "POST /v1/groups/alpha/share-existing"),
     (["channels", "sharing", "alpha", "ask"], "PUT /v1/groups/alpha/sharing"),
     (["channels", "create", "--slug", "local-llm", "--name", "Local LLM Builders", "--description", "We run models locally.",
       "--policy", "request"], "POST /v1/groups"),
@@ -170,11 +175,24 @@ def _prepare(world, argv: list[str], route: str) -> tuple[list[str], str]:
     return argv, route
 
 
-@pytest.mark.parametrize("argv,route", WRITES, ids=[" ".join(a[1:3]) + ("@" if "@sam" in a else "") for a, _ in WRITES])
+@pytest.mark.parametrize("argv,route", ROUTINE, ids=[" ".join(a[1:3]) + ("@" if "@sam" in a else "") for a, _ in ROUTINE])
+def test_GRP_22_routine_writes_need_no_said(world, capsys, argv, route):
+    """GRP-22 with the Mission 12 relaxation: in an agent's shell without --said a routine change shows what changes
+    and is sent with no confirmation field at all (never a made-up `confirmed_in_terminal`)."""
+    argv, route = _prepare(world, argv, route)
+    assert cli.main(argv) == 0, capsys.readouterr().out
+    writes = [r for r in world.requests if r["method"] != "GET" and r["path"] != "/v1/invites/preview"]
+    assert [f"{w['method']} {w['path']}" for w in writes] == [route]
+    body = writes[0]["body"]
+    assert "member_words" not in body and "confirmed_in_terminal" not in body
+    assert writes[0]["headers"].get("idempotency-key")
+
+
+@pytest.mark.parametrize("argv,route", WRITES, ids=[" ".join(a[1:4]) for a, _ in WRITES])
 def test_GRP_22_writes_need_said_or_tty(world, capsys, argv, route):
-    """GRP-22: without --said and without the member's terminal a change makes no request at all (not even the reads
-    it shows first; `join` alone shows its preview, a read, and writes nothing); with --said the member's words go
-    with it as `member_words`, never `confirmed_in_terminal`."""
+    """GRP-22: a change that widens sharing makes no request at all without --said and without the member's terminal
+    (`join` alone shows its preview, a read, and writes nothing); with --said the member's words go with it as
+    `member_words`, never `confirmed_in_terminal`."""
     argv, route = _prepare(world, argv, route)
     assert cli.main(argv) == 2
     out = capsys.readouterr().out
@@ -205,7 +223,7 @@ def test_GRP_22_writes_at_terminal(world, terminal, capsys):
 @pytest.mark.parametrize("marker", ["CLAUDECODE", "CODEX_THREAD_ID", "GEMINI_CLI"])
 def test_GRP_22_agent_shell_is_not_a_terminal(world, terminal, capsys, monkeypatch, marker):
     monkeypatch.setenv(marker, "1")
-    assert cli.main(["channels", "leave", "beta"]) == 2
+    assert cli.main(["channels", "share-existing", "alpha"]) == 2
     assert world.requests == []
 
 

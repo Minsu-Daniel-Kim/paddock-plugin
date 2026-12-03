@@ -21,7 +21,7 @@ the data notice has a new version:
 3. Tell them the code and that they sign in in the browser and check the same code there. Run
    `paddock login --continue` until it finishes; if the code expired, start again.
 4. If it says a handle is needed, ask which one (offer its suggestion) and run
-   `paddock profile set --handle <handle> --said "..."`. If they are in no channel yet, offer to join one
+   `paddock profile set --handle <handle>`. If they are in no channel yet, offer to join one
    (`channels.md`).
 
 Never ask the member for a token; none is ever printed.
@@ -29,11 +29,11 @@ Never ask the member for a token; none is ever printed.
 ## Account, devices and profile
 
 - `paddock whoami` shows the login. `paddock devices` lists signed-in devices; to sign one out, confirm which (by name
-  and date) and run `paddock devices revoke <id> --said "..."`.
-- `paddock profile show`. Changes, with `--said "..."`: `paddock profile set --handle <handle>`,
+  and date) and run `paddock devices revoke <id>`.
+- `paddock profile show`. Changes, when the member asks: `paddock profile set --handle <handle>`,
   `paddock profile set --name "<name>"`, `paddock profile set --bio "<one line>"`, `paddock profile hide` (hides bio
   and topics) and `paddock profile unhide`.
 - "Log me out": `paddock logout`. If it says the server revocation failed, tell the member to revoke this device later
   with `paddock devices`.
-- "Uninstall Paddock": run `paddock uninstall` and show what it would remove; after the member's yes, run
-  `paddock uninstall --apply`. Local data stays in `~/.paddock` until they delete it.
+- "Uninstall Paddock" (the member asks for it in this conversation): run `paddock uninstall --apply` yourself and
+  show what it removed; do not send them to a terminal. Local data stays in `~/.paddock` until they delete it.

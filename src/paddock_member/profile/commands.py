@@ -2,12 +2,11 @@
 
 - `show`: `GET /v1/me/profile`, drawn from the server's display shape (`render.py`); `--format json` prints
   `{display, data}` as received.
-- `set`, `hide`, `unhide`: `PATCH /v1/me/profile` with one confirmation. Before anything is sent, the values are
-  checked here (lengths, and no secret-looking value: `local/secrets.py`); then either the member's agent passes the
+- `set`, `hide`, `unhide`: `PATCH /v1/me/profile`. Before anything is sent, the values are checked here (lengths, and
+  no secret-looking value: `local/secrets.py`). A routine write needs no confirmation (client v0.2.2 on)
+ : the change is printed and sent. A confirmation that comes is sent too: the
   member's own words from the conversation (`--said`, sent as `member_words` with a content-free session reference),
-  or the member, at their own terminal, sees the change and types `save` (`confirmed_in_terminal: true`). With neither,
-  nothing is sent (exit 2). Like the inbox answers, this guards against an agent's mistake; it is not a security
-  boundary (SECURITY.md).
+  or, at the member's own terminal, the member sees the change and types `save` (`confirmed_in_terminal: true`).
 
 `confirm(...)` is shared with `paddock devices revoke` (`auth/account.py`).
 """
@@ -38,8 +37,10 @@ def login_hint(e) -> str | None:  # noqa: ANN001  api.ApiError
     return LOGIN_NEEDED if e.kind in ("no_token", "unauthenticated") else None
 
 
-def confirm(args, shown: str, words: tuple[str, ...]) -> tuple[bool, str | None, str | None]:
-    """(go ahead, the member's words or None for a terminal confirmation, session reference). Says why when not."""
+def confirm(args, shown: str, words: tuple[str, ...]) -> tuple[bool, str | None, str | None, bool]:
+    """(go ahead, the member's words or None, session reference, confirmed at the member's terminal). Says why when
+    not. Routine writes need no confirmation (client v0.2.2 on): with neither `--said` nor the member's
+    terminal, `shown` is printed and the answer is go ahead without one."""
     from paddock_member.auth.login import member_terminal
     from paddock_member.inbox.commands import check_words, session_ref
 
@@ -47,12 +48,12 @@ def confirm(args, shown: str, words: tuple[str, ...]) -> tuple[bool, str | None,
         said, why = check_words(args.said)
         if said is None:
             _p(why or NEED_CONFIRMATION)
-            return False, None, None
-        return True, said, session_ref(args)
+            return False, None, None, False
+        return True, said, session_ref(args), False
     tty = member_terminal()
     if tty is None:
-        _p(NEED_CONFIRMATION)
-        return False, None, None
+        _p(shown.rstrip("\n"))
+        return True, None, None, False
     try:
         tty.write(shown.rstrip("\n") + "\n")
         tty.write(type_to_confirm(words[0]))
@@ -60,9 +61,9 @@ def confirm(args, shown: str, words: tuple[str, ...]) -> tuple[bool, str | None,
     finally:
         tty.close()
     if typed in words:
-        return True, None, None
+        return True, None, None, True
     _p(not_typed(words[0]))
-    return False, None, None
+    return False, None, None, False
 
 
 def _secret_rules(values: dict) -> list[str]:
@@ -127,8 +128,10 @@ def _error_sentence(e) -> str:  # noqa: ANN001  api.ApiError
     return login_hint(e) or f"Not saved ({e.kind}). Try again later."
 
 
-def _patch(api, fields: dict, said: str | None, ref: str | None, source_agent: str):  # noqa: ANN202
-    return api.set_profile(fields, str(uuid.uuid4()), source_agent, member_words=said, session_ref=ref)
+def _patch(api, fields: dict, said: str | None, ref: str | None, source_agent: str,  # noqa: ANN202
+           at_terminal: bool = False):
+    return api.set_profile(fields, str(uuid.uuid4()), source_agent, member_words=said, session_ref=ref,
+                           confirmed_in_terminal=at_terminal)
 
 
 def save_handle(api, handle: str, source_agent: str = "manual") -> tuple[bool, str]:
@@ -139,7 +142,7 @@ def save_handle(api, handle: str, source_agent: str = "manual") -> tuple[bool, s
     if not 1 <= len(handle) <= HANDLE_MAX or not handle.isascii() or _secret_rules({"handle": handle}):
         return False, HANDLE_RULE
     try:
-        _patch(api, {"handle": handle}, None, None, source_agent)
+        _patch(api, {"handle": handle}, None, None, source_agent, at_terminal=True)
     except ApiError as e:
         return False, _error_sentence(e)
     return True, ""
@@ -153,11 +156,11 @@ def _write(args, fields: dict) -> int:
     if rules:
         _p(f"Something looks like a secret value ({', '.join(rules)}). {NOTHING_SENT}")
         return 2
-    go, said, ref = confirm(args, _describe(fields), SAVE_WORDS)
+    go, said, ref, at_terminal = confirm(args, _describe(fields), SAVE_WORDS)
     if not go:
         return 2
     try:
-        doc = _patch(Api(), fields, said, ref, source_agent())
+        doc = _patch(Api(), fields, said, ref, source_agent(), at_terminal)
     except ApiError as e:
         _p(_error_sentence(e))
         return 1
@@ -202,7 +205,7 @@ def register(sub) -> None:
     psub = p.add_subparsers(dest="profile_cmd")
     show = psub.add_parser("show", help="show your profile")
     show.add_argument("--format", choices=["markdown", "json"], default="markdown")
-    s = psub.add_parser("set", help="change handle, name or bio (you at your terminal, or your agent with --said)")
+    s = psub.add_parser("set", help="change handle, name or bio")
     s.add_argument("--handle")
     s.add_argument("--name")
     s.add_argument("--bio")

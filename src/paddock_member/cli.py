@@ -3,11 +3,12 @@
 Each subpackage that has `register(subparsers)` adds its own commands (found with pkgutil): `auth` (login, logout,
 whoami, devices), `collector` (hook, run, preview, doctor, settings), `groups` (channels), `outbox` (outbox, contribute,
 me, retract), `inbox` (inbox, inbox respond / reply / thread / close, contact), `install` (setup, uninstall),
-`profile` (profile), `sharing` (folders, card-types). `paddock hook <agent> <event>`
-takes a fast path without argparse (agent hooks: < 1 s, exit 0). An introduction is answered by the member's agent
-only with the member's own words from the conversation (`paddock inbox respond ... --said "..."`), or by the member at
-their own terminal; without either it sends nothing. That check stops mistakes; it is not a security boundary against
-an agent allowed to run arbitrary code.
+`profile` (profile), `sharing` (folders, card-types), `knowledge` (ask, cards, questions). `paddock hook <agent> <event>`
+takes a fast path without argparse (agent hooks: < 1 s, exit 0). Routine channel, profile, inbox, contact and device
+writes need no confirmation. New text going out (card approval, `questions ask|answer`) and the
+writes that widen sharing need the member's own words from the conversation (`--said "..."`) or, where offered, the
+member at their own terminal; without them nothing is sent. That check stops mistakes; it is not a security boundary
+against an agent allowed to run arbitrary code.
 
 When a command could not reach the Paddock server (`api` kind `offline`), its output ends with one more line
 (`offline_hint`, on stderr): an agent's sandbox may block the network, and the member can approve running `paddock`

@@ -32,7 +32,9 @@ For a new agent on this Mac, a repair, or after a sign-out. The member only agre
 2. After their yes, run the apply command printed at the end with their reply, verbatim, on standard input in place
    of the bracketed line (heredoc and end marker exactly as printed), adding `--off-folder <path>` for any folder they
    named in the reply.
-3. If it prints a sign-in code, tell the member and run `paddock setup --continue` until it finishes.
+3. If it prints a sign-in code, tell the member and run `paddock setup --continue` until it finishes. After the first
+   install it says Paddock is drafting a first card from this session: about a minute later run
+   `paddock outbox list` and review it with the member (`references/review.md`).
 4. If it shows changed lines instead of applying, show only those, ask again and run the command it prints. If it
    stops with one line about another `paddock` plugin, a marketplace or the collector ledger, show that line and run
    the command it names only on the member's words. If an install command failed, setup restored what it changed:

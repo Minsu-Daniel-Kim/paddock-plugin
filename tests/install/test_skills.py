@@ -11,7 +11,7 @@ SKILLS = pathlib.Path(__file__).resolve().parents[2] / "plugins" / "paddock" / "
 REFERENCES = {"contribute": {"contribute"}, "review": {"outbox", "preview"},
               "me": {"me", "retract", "doctor", "login", "logout", "whoami", "devices", "profile", "uninstall"},
               "settings": {"settings", "folders", "card-types", "setup"}, "inbox": {"inbox", "contact"},
-              "channels": {"channels"}}
+              "channels": {"channels"}, "ask": {"ask", "cards"}, "questions": {"questions"}}
 # `paddock <command>` in inline code, or at the start of a line in a code block (M4-16: plain `paddock`, no placeholder)
 # (commands and subcommands may hold a hyphen: `paddock card-types`, `paddock channels share-existing`)
 COMMAND = re.compile(r"(?:`|^)paddock[ \t]+([a-z][a-z-]*)(?:[ \t]+([a-z][a-z-]*))?", re.M)

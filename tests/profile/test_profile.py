@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from fixtures.server import MEMBER_A, FakeServer
-from paddock_member import api, cli, wording
+from paddock_member import api, cli
 from paddock_member.auth import keychain, read_token
 from paddock_member.profile import render
 
@@ -82,9 +82,11 @@ def test_IDN_10_display_drops_commands_outside_the_allowlist() -> None:
                                   ["profile", "set", "--handle", "avery"]])
 def test_IDN_10_profile_write_needs_words_or_terminal(member: FakeServer, capsys: pytest.CaptureFixture[str],
                                                       argv: list[str]) -> None:
-    """Without the member's words and without the member's terminal, a change sends nothing (exit 2)."""
-    assert cli.main(argv) == 2
-    assert member.requests == [] and wording.NEED_CONFIRMATION in capsys.readouterr().out
+    """Mission 12: without the member's words and without the member's terminal, a profile change is shown and sent
+    with no confirmation field (never a made-up `confirmed_in_terminal`)."""
+    assert cli.main(argv) == 0
+    [req] = _patches(member)
+    assert "member_words" not in req["body"] and "confirmed_in_terminal" not in req["body"]
 
 
 def test_IDN_10_profile_set_with_member_words(member: FakeServer, monkeypatch: pytest.MonkeyPatch,
@@ -145,7 +147,7 @@ def test_IDN_10_profile_server_refusals(member: FakeServer, capsys: pytest.Captu
 
 
 def test_IDN_10_devices_and_revoke(member: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
-    """`paddock devices` lists the member's devices with their ids; `revoke <id>` needs the member's words, revokes
+    """`paddock devices` lists the member's devices with their ids; `revoke <id>` (no words needed from Mission 12 on) revokes
     only that device (its token is refused afterwards), and keeps this Mac logged in."""
     other = "pdt_" + "O" * 43
     member.members[other] = MEMBER_A
@@ -155,9 +157,7 @@ def test_IDN_10_devices_and_revoke(member: FakeServer, capsys: pytest.CaptureFix
     out = capsys.readouterr().out
     assert "## Your devices" in out and "44444444-4444-4444-8444-444444444444  Laptop (paddock 0.1.2)" in out
     assert "(this Mac)" in out and MEMBER_TOKEN not in out and other not in out
-    assert cli.main(["devices", "revoke", "44444444-4444-4444-8444-444444444444"]) == 2
-    assert not [r for r in member.requests if r["path"].endswith("/revoke")]
-    assert cli.main(["devices", "revoke", "44444444-4444-4444-8444-444444444444", "--said", "노트북 로그아웃해줘"]) == 0
+    assert cli.main(["devices", "revoke", "44444444-4444-4444-8444-444444444444"]) == 0
     assert other in member.revoked and read_token(api.api_origin()) == MEMBER_TOKEN
     assert cli.main(["devices", "revoke", "55555555-5555-4555-8555-555555555555", "--said", "그것도"]) == 1
     assert "Revoked." in capsys.readouterr().out

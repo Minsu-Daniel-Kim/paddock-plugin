@@ -39,6 +39,11 @@ and the new `preview`, 410 `groups.invite_unavailable`. `GET /v1/groups/mine` gi
 (see `MINE_HAS_GROUP_ID`). `POST /v1/contributions` checks `audience_group_ids` against the member's active groups
 (422 `contribution.invalid_audience`, `details.indexes`). `server.g.answers[(method, path)] = (status, doc)` replaces
 one answer (unknown display fields, hostile actions).
+Mission 12 (channel-knowledge §11, §15; M12-03 relaxations): group, profile and inbox-respond writes take an optional
+confirmation (none is fine, both is 422); `share-existing` still needs one (400 `confirmation_required`).
+`GET /v1/inbox?peek=true` returns the items without marking them. Channel knowledge routes (`POST /v1/ask`,
+`GET /v1/cards/{id}`, `GET /v1/groups/{slug}/questions`, `GET /v1/questions/{id}`, `POST /v1/questions/{id}/helpful`)
+answer what a test put in `server.knowledge[(method, path without query)] = (status, doc)`, else 404 `not_found`.
 `FakeServer(https=True)` serves TLS with a throw-away self-signed certificate (`cafile`, made with `openssl`; the client
 trusts it through `SSL_CERT_FILE`).
 The Paddock server's own test suite checks the real API against the same contract.
@@ -120,6 +125,7 @@ class FakeServer:
         self.raw_error: tuple[int, dict] | None = None   # (status, body) answered to every request (a hostile server)
         self.lock = threading.Lock()
         self.g = FakeGroups(self)
+        self.knowledge: dict[tuple[str, str], tuple[int, dict]] = {}
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -198,6 +204,17 @@ class FakeServer:
                                             "sharing_scope": {"schema": 1, "categories": dict(server.categories),
                                                               "confirm_before_share": False},
                                             "field_added_later": {"ignored": True}})
+                plain = urlsplit(self.path).path
+                if plain == "/v1/ask" or plain.startswith(("/v1/cards/", "/v1/questions/")) or (
+                        plain.startswith("/v1/groups/") and plain.endswith("/questions")):
+                    hit = server.knowledge.get((method, plain))
+                    if hit is None:
+                        return self._error(404, "not_found")
+                    return self._send(*hit)
+                if method == "GET" and self.path == "/v1/inbox?peek=true":
+                    items = json.loads(json.dumps(server.inbox.get(member, [])))
+                    return self._send(200, {"items": items,
+                                            "unread": sum(1 for i in items if i.get("status") == "new")})
                 if self.path.startswith("/v1/groups") or self.path == "/v1/invites/preview":
                     status, doc = server.g.route(method, self.path, member, body, rec["headers"])
                     return self._send(status, doc)
@@ -391,9 +408,8 @@ class FakeServer:
                 if method == "PATCH":
                     words = body.get("member_words") if isinstance(body, dict) else None
                     terminal = isinstance(body, dict) and body.get("confirmed_in_terminal") is True
-                    if not terminal and not (isinstance(words, str) and words.strip()):
-                        return self._lerr(400, "invalid_input", "confirmation_required",
-                                          {"reason": "confirmation_required"})
+                    if not isinstance(body, dict):
+                        return self._lerr(422, "invalid_input", "invalid_input")
                     fields = {k: v for k, v in body.items() if k not in ("confirmed_in_terminal", "member_words",
                                                                         "session_ref")}
                     if (terminal and words is not None) or not headers.get("idempotency-key") or not fields \
@@ -440,7 +456,7 @@ class FakeServer:
                 elif words is not None:
                     return self._error(422, "invalid", "member_words")
                 else:
-                    return self._error(400, "confirmation_required")
+                    method = "no_confirmation"          # optional from Mission 12 on ([024.11])
                 if not key or body.get("response") not in ("accepted", "declined"):
                     return self._error(422, "invalid")
                 item = next((i for i in server.inbox.get(member, []) if i.get("id") == did), None)
@@ -715,13 +731,13 @@ class FakeGroups:
             body = f"Your role: {role}"
         return 200, answer(block(f"{g['name']} (@{g['slug']})", body, quoted, facts, actions=actions), data)
 
-    def _confirmation(self, body: object, headers: dict) -> tuple[int, dict] | None:
+    def _confirmation(self, body: object, headers: dict, required: bool = False) -> tuple[int, dict] | None:
         if not isinstance(body, dict):
             body = {}
         terminal = body.get("confirmed_in_terminal") is True
         words = body.get("member_words")
         has_words = isinstance(words, str) and words.strip() != ""
-        if not terminal and not has_words:
+        if required and not terminal and not has_words:
             return gerror("confirmation_required", 400, "invalid_input", reason="confirmation_required")
         if terminal and words is not None or isinstance(words, str) and not 1 <= len(words) <= 500:
             return gerror("api.body_invalid", 422, "invalid_input")
@@ -738,7 +754,7 @@ class FakeGroups:
         if (method, split.path) in self.answers:
             return self.answers[(method, split.path)]
         if method in ("POST", "PUT", "PATCH", "DELETE") and split.path != "/v1/invites/preview":
-            refused = self._confirmation(body, headers)
+            refused = self._confirmation(body, headers, required=split.path.endswith("/share-existing"))
             if refused is not None:
                 return refused
             self.writes.append({"method": method, "path": split.path, "body": body})

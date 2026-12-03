@@ -78,17 +78,20 @@ def test_respond_with_said_runs_without_tty_and_sends_words(env, server, agent_s
 
 
 def test_respond_without_said_still_requires_tty(env, server, terminal, monkeypatch, capsys):
-    """Without `--said`, nothing changes: no terminal or an agent's tool shell sends nothing (exit 2); the member at
-    their own terminal still types the confirmation word and the request says `confirmed_in_terminal`."""
+    """Mission 12: without `--said` an agent's tool shell records the answer with no confirmation at all (never a
+    made-up `confirmed_in_terminal`); the member at their own terminal still types the confirmation word and the
+    request says `confirmed_in_terminal`."""
     pty_stdin = sys.stdin
-    it = item()
-    server.inbox[MEMBER_A] = [it]
+    it, other = item(), item()
+    server.inbox[MEMBER_A] = [it, other]
     as_agent(monkeypatch)
-    rc, out = run(capsys, "inbox", "respond", it["id"], "accept")
-    assert rc == 2 and commands.NEED_CONFIRMATION in out and server.requests == []
     monkeypatch.setattr(sys, "stdin", pty_stdin)                    # a terminal, but still the agent's shell
-    rc, out = run(capsys, "inbox", "respond", it["id"], "accept")
-    assert rc == 2 and commands.NEED_CONFIRMATION in out and server.requests == []
+    rc, out = run(capsys, "inbox", "respond", other["id"], "accept")
+    assert rc == 0 and out.endswith(commands.RECORDED + "\n")
+    [post] = server.respond_posts()
+    assert post["body"] == {"response": "accepted"}
+    assert server.responses[(MEMBER_A, other["id"])]["method"] == "no_confirmation"
+    server.requests.clear()
     as_member(monkeypatch, pty_stdin)
     assert run_at_terminal(terminal, ["inbox", "respond", it["id"], "accept"], "accept") == 0
     [post] = server.respond_posts()
@@ -141,9 +144,9 @@ def test_reply_thread_close_commands(env, server, terminal, monkeypatch, capsys)
     [received] = [i for i in server.inbox[MEMBER_B] if i["kind"] == "message"]
     assert received["body"] == "내일 3시 괜찮아요"
 
-    # In an agent's tool shell a reply without the member's words sends nothing.
-    rc, out = run(capsys, "inbox", "reply", cid, "hello")
-    assert rc == 2 and commands.NEED_CONFIRMATION in out and len(server.message_posts()) == 1
+    # In an agent's tool shell a reply without the member's words is shown and sent with no words (Mission 12).
+    rc, out = run(capsys, "inbox", "reply", server.connect(), "hello")
+    assert rc == 0 and "> hello" in out and server.message_posts()[-1]["body"] == {"text": "hello"}
     # Text that looks like a secret is stopped on this Mac; bad ids and empty text too.
     for argv, code in ((["inbox", "reply", cid, f"here: {GH}", "--said", "보내줘"], 2),
                        (["inbox", "reply", "not-a-uuid", "hi", "--said", "보내줘"], 2),
@@ -151,7 +154,7 @@ def test_reply_thread_close_commands(env, server, terminal, monkeypatch, capsys)
                        (["inbox", "reply", cid, "x" * 2001, "--said", "보내줘"], 2)):
         rc, out = run(capsys, *argv)
         assert rc == code and GH not in out
-    assert len(server.message_posts()) == 1
+    assert len(server.message_posts()) == 2
 
     # The other member answers from their own terminal (no --said needed when typed by the member, who confirms it).
     env.auth.token = TOKEN_B
@@ -291,8 +294,6 @@ def test_close_with_said(env, server, terminal, monkeypatch, capsys):
     for said in (f"close it, token {GH}", "\u200b "):
         rc, out = run(capsys, "inbox", "close", cid, "--said", said)
         assert rc == 2 and GH not in out
-    rc, out = run(capsys, "inbox", "close", cid)
-    assert (rc, out) == (2, commands.NEED_CONFIRMATION + "\n")
     assert [r for r in server.requests if r["path"].endswith("/close")] == []
 
     rc, out = run(capsys, "inbox", "close", cid, "--said", "Avery와의 대화는 이제 닫아줘")
@@ -313,16 +314,11 @@ def test_close_with_said(env, server, terminal, monkeypatch, capsys):
 
 
 def test_reply_without_said_requires_typed_confirmation(env, server, terminal, monkeypatch, capsys):
-    """M4-37 P2-5: a reply without `--said` is sent only after the member, at their own terminal, saw the text and
-    typed the confirmation word on `/dev/tty`; a terminal-backed standard input without the agent markers is not
-    enough (an agent's tool may run commands in a pseudo-terminal and not set them). Another word sends nothing."""
+    """M4-37 P2-5: at the member's own terminal a reply without `--said` is sent only after the member saw the text and
+    typed the confirmation word on `/dev/tty`. Another word sends nothing."""
     pty_stdin = sys.stdin
     cid = server.connect()
     as_member(monkeypatch, pty_stdin)                  # no agent markers, standard input is a terminal
-    monkeypatch.setattr(commands, "TTY_PATH", "/nonexistent/tty")  # but no controlling terminal to confirm on
-    rc, out = run(capsys, "inbox", "reply", cid, "hello without confirmation")
-    assert (rc, out) == (2, commands.NEED_CONFIRMATION + "\n") and server.message_posts() == []
-    monkeypatch.setattr(commands, "TTY_PATH", terminal.path)
 
     assert run_at_terminal(terminal, ["inbox", "reply", cid, "typed but not confirmed"], "no") == 2
     assert server.message_posts() == []

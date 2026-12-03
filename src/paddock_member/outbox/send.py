@@ -235,13 +235,16 @@ class _Audiences:
 
 
 def approve(refs: list[str], api: Api | None = None, now: float | None = None,
-            groups: list[str] | None = None) -> tuple[list[tuple[str, str]], dict]:
+            groups: list[str] | None = None, extra: dict | None = None) -> tuple[list[tuple[str, str]], dict]:
     """Approve exactly the named drafts (`<draft_id>@<hash8>`) and send them. Returns ([(ref, outcome)], send stats).
 
     `groups`: the slugs of `--groups` (the audience the member chose; `[]` is no group). Without it a reference must
     be the one for the member's `auto` groups, resolved now (as `paddock outbox list` showed them); a reference for
     the content alone approves nothing. outcome: approved | bad_ref | not_found | hash_mismatch | not_approvable |
-    blocked | project_off | login_required | server_unreachable | bad_response | unknown_group | no_group_ids."""
+    blocked | project_off | login_required | server_unreachable | bad_response | unknown_group | no_group_ids.
+
+    `extra`: more fields of the approval record (the member's words of a numbered batch, `outbox/batch.py`); each
+    approval also keeps the `<id>@<hash8>` it approved (`ref`)."""
     now = time.time() if now is None else now
     results: list[tuple[str, str]] = []
     ok: list[dict] = []
@@ -296,7 +299,7 @@ def approve(refs: list[str], api: Api | None = None, now: float | None = None,
                 d["approval"] = {"content_hash": store.audience_hash(d["contribute_context"], ids),
                                  "api_origin": api.origin, "member_id": member_id, "token_fp": token_fp,
                                  "approved_at": now, "by": "member", "audience_group_ids": ids,
-                                 "audience_slugs": slugs}
+                                 "audience_slugs": slugs, "ref": store.ref(d, ids), **(extra or {})}
                 d.update(state="approved", reason=None)
                 d["send"]["next_at"] = 0
                 store.save(d)

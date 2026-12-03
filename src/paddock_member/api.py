@@ -31,6 +31,10 @@
   `invites/{id}` (DELETE), `leave`, `members/{handle}/remove`, `members/{handle}/role`, `sharing`, `share-existing`,
   `connect`. Every path segment is checked against its shape (slug, handle, UUID) before a request is made. An invite
   link's host is never contacted: only its code is sent, to this origin.
+- Channel knowledge (`knowledge/`): `POST /v1/ask` (not a write: the question is not stored),
+  `GET /v1/cards/{id}`, `GET /v1/groups/{slug}/questions`, `GET /v1/questions/{id}`, `POST /v1/questions/{id}/helpful`
+  (an `Idempotency-Key`), and `GET /v1/inbox?peek=true` (no read marks). Questions and answers go out through
+  `POST /v1/contributions` (`card_kind`), only after the local secret check and with the member's words.
 - No telemetry, no update check, no other host.
 """
 
@@ -66,6 +70,8 @@ INVITE_CODE = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
 GROUP_POLICIES = ("open", "request", "invite")
 SHARING_MODES = ("auto", "ask", "off")
 # The server's card type fields (`SharingCategoriesV1`), the only keys `PUT /v1/me/card-types` takes.
+ASK_MAX = 500            # `POST /v1/ask` question (server contract 1-500)
+QUESTION_STATES = ("open", "answered", "all")
 CARD_TYPE_FIELDS = ("projects", "technical_problems", "solved", "interests", "resources", "availability")
 
 
@@ -108,6 +114,15 @@ def _words(member_words: str, session_ref: str | None) -> dict:
     if session_ref:
         out["session_ref"] = str(session_ref)[:SESSION_REF_MAX]
     return out
+
+
+def _confirmation(member_words: str | None, session_ref: str | None, confirmed_in_terminal: bool) -> dict:
+    """The optional confirmation of a routine write: the member's words when
+    their agent passed them (`member_words`), `confirmed_in_terminal: true` only when the member really typed the
+    confirmation at their own terminal, else nothing (the server records what comes and needs none)."""
+    if member_words is not None:
+        return _words(member_words, session_ref)
+    return {"confirmed_in_terminal": True} if confirmed_in_terminal is True else {}
 
 
 def _segment(value: str | None, what: str) -> str:
@@ -215,10 +230,11 @@ class Api:
         return self._request("POST", f"/v1/contributions/{contribution_id}/retract",
                              {"idempotency_key": idempotency_key}, source_agent)
 
-    def inbox(self, source_agent: str = "manual") -> dict:
+    def inbox(self, source_agent: str = "manual", peek: bool = False) -> dict:
         """`GET /v1/inbox`: {"items": [InboxItem], "unread": int}. Side effect on the server: waiting
-        Deliveries become `presented` and every item gets a read mark, so only `paddock inbox` calls this."""
-        return self._request("GET", "/v1/inbox", None, source_agent)
+        Deliveries become `presented` and every item gets a read mark, so only `paddock inbox` calls this. `peek`
+        (`?peek=true`): the same items, and nothing is marked."""
+        return self._request("GET", "/v1/inbox?peek=true" if peek else "/v1/inbox", None, source_agent)
 
     def inbox_summary(self, source_agent: str = "manual") -> dict:
         """`GET /v1/inbox/summary`: {"new": int, "items": [preview]}. Changes nothing on the server (the background run
@@ -226,21 +242,19 @@ class Api:
         return self._request("GET", "/v1/inbox/summary", None, source_agent)
 
     def respond(self, delivery_id: str, response: str, idempotency_key: str, source_agent: str = "manual",
-                member_words: str | None = None, session_ref: str | None = None) -> dict:
-        """`POST /v1/inbox/{delivery_id}/respond`. Only `paddock inbox respond` calls this: either after the member typed
-        the confirmation word at their own terminal (`confirmed_in_terminal`), or run by the member's agent with the
-        member's own words from the conversation (`member_words`, 1-500 characters; the server records the answer as
-        relayed by the agent, with those words)."""
+                member_words: str | None = None, session_ref: str | None = None,
+                confirmed_in_terminal: bool = False) -> dict:
+        """`POST /v1/inbox/{delivery_id}/respond`. Only `paddock inbox respond` calls this. The confirmation is optional
+        (client v0.2.2 on): the member's own words from the conversation (`member_words`, 1-500 characters; the server
+        records the answer as relayed by the agent), `confirmed_in_terminal` after the member typed the confirmation
+        word at their own terminal, or none."""
         if not _UUID.fullmatch(delivery_id or ""):
             raise ApiError("invalid", reason="delivery_id")
         if response not in ("accepted", "declined"):
             raise ApiError("invalid", reason="response")
         if not idempotency_key:
             raise ApiError("invalid", reason="idempotency_key")
-        if member_words is None:
-            body: dict = {"response": response, "confirmed_in_terminal": True}
-        else:
-            body = {"response": response, **_words(member_words, session_ref)}
+        body = {"response": response, **_confirmation(member_words, session_ref, confirmed_in_terminal)}
         return self._request("POST", f"/v1/inbox/{delivery_id}/respond", body, source_agent,
                              headers={"Idempotency-Key": idempotency_key})
 
@@ -313,16 +327,17 @@ class Api:
         return self._request("GET", "/v1/me/profile", None, source_agent)
 
     def set_profile(self, fields: dict, idempotency_key: str, source_agent: str = "manual",
-                    member_words: str | None = None, session_ref: str | None = None) -> dict:
-        """`PATCH /v1/me/profile` {handle?, display_name?, bio?, profile_hidden?} plus one confirmation: the member's
-        words from the conversation (`member_words`, run by their agent) or `confirmed_in_terminal: true` (the member
-        confirmed at their own terminal)."""
+                    member_words: str | None = None, session_ref: str | None = None,
+                    confirmed_in_terminal: bool = False) -> dict:
+        """`PATCH /v1/me/profile` {handle?, display_name?, bio?, profile_hidden?} plus an optional confirmation
+       : the member's words from the conversation (`member_words`, run by their agent),
+        `confirmed_in_terminal: true` (the member confirmed at their own terminal) or none."""
         allowed = {"handle", "display_name", "bio", "profile_hidden"}
         if not fields or set(fields) - allowed:
             raise ApiError("invalid", reason="fields")
         if not idempotency_key:
             raise ApiError("invalid", reason="idempotency_key")
-        confirmation = _words(member_words, session_ref) if member_words is not None else {"confirmed_in_terminal": True}
+        confirmation = _confirmation(member_words, session_ref, confirmed_in_terminal)
         return self._request("PATCH", "/v1/me/profile", {**fields, **confirmation}, source_agent,
                              headers={"Idempotency-Key": idempotency_key})
 
@@ -390,10 +405,11 @@ class Api:
 
     def group_write(self, method: str, slug: str | None, sub: str, fields: dict, idempotency_key: str,
                     source_agent: str = "manual", member_words: str | None = None,
-                    session_ref: str | None = None) -> dict:
-        """One group write: `method /v1/groups[/{slug}][/{sub}]` with `fields` plus one confirmation, the member's
-        words from the conversation (`member_words`, run by their agent) or `confirmed_in_terminal: true` (the member
-        confirmed at their own terminal). `sub` is one of the write routes (`join`, `requests`, `requests/mine`,
+                    session_ref: str | None = None, confirmed_in_terminal: bool = False) -> dict:
+        """One group write: `method /v1/groups[/{slug}][/{sub}]` with `fields` plus the confirmation, the member's
+        words from the conversation (`member_words`, run by their agent), `confirmed_in_terminal: true` (the member
+        confirmed at their own terminal) or none: optional for routine writes (client v0.2.2 on); the
+        commands give one for `share-existing` and the other writes that widen sharing (`groups/commands.py`). `sub` is one of the write routes (`join`, `requests`, `requests/mine`,
         `requests/<uuid>/decide`, `invites`, `invites/<uuid>`, `leave`, `members/<handle>/remove`,
         `members/<handle>/role`, `sharing`, `share-existing`, `connect`) or "" (create, edit)."""
         routes = {("POST", ""), ("PATCH", ""), ("POST", "join"), ("POST", "requests"), ("DELETE", "requests/mine"),
@@ -412,9 +428,59 @@ class Api:
             raise ApiError("invalid", reason="slug")
         if not idempotency_key:
             raise ApiError("invalid", reason="idempotency_key")
-        confirmation = _words(member_words, session_ref) if member_words is not None else {"confirmed_in_terminal": True}
+        confirmation = _confirmation(member_words, session_ref, confirmed_in_terminal)
+        if sub == "share-existing" and not confirmation:
+            raise ApiError("invalid", reason="confirmation")
         path = "/v1/groups" + (f"/{_segment(slug, 'slug')}" if slug is not None else "") + (f"/{sub}" if sub else "")
         return self._request(method, path, {**fields, **confirmation}, source_agent,
+                             headers={"Idempotency-Key": idempotency_key})
+
+    # ------------------------------------------------------------------ channel knowledge
+
+    def ask(self, question: str, group: str | None = None, k: int | None = None, source_agent: str = "manual") -> dict:
+        """`POST /v1/ask` {question: 1-500, group?, k?: 1-20} -> {display, data: {as_of, channels, cards, people,
+        resources}}. Not a write: no `Idempotency-Key`; the server stores no question text."""
+        if not isinstance(question, str) or not 1 <= len(question) <= ASK_MAX:
+            raise ApiError("invalid", reason="question")
+        body: dict = {"question": question}
+        if group is not None:
+            body["group"] = _segment(group, "slug")
+        if k is not None:
+            if not isinstance(k, int) or isinstance(k, bool) or not 1 <= k <= 20:
+                raise ApiError("invalid", reason="k")
+            body["k"] = k
+        return self._request("POST", "/v1/ask", body, source_agent)
+
+    def card(self, contribution_id: str, source_agent: str = "manual") -> dict:
+        """`GET /v1/cards/{id}` -> {display, data: {card}}: a card visible in one of my channels (404 otherwise)."""
+        return self._request("GET", f"/v1/cards/{_uuid(contribution_id, 'contribution_id')}", None, source_agent)
+
+    def questions(self, slug: str, state: str = "open", limit: int | None = None,
+                  source_agent: str = "manual") -> dict:
+        """`GET /v1/groups/{slug}/questions?state=open|answered|all&limit=` -> {display, data: {questions}}."""
+        if state not in QUESTION_STATES:
+            raise ApiError("invalid", reason="state")
+        query = f"state={state}"
+        if limit is not None:
+            if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+                raise ApiError("invalid", reason="limit")
+            query += f"&limit={limit}"
+        return self._request("GET", f"/v1/groups/{_segment(slug, 'slug')}/questions?{query}", None, source_agent)
+
+    def question(self, contribution_id: str, source_agent: str = "manual") -> dict:
+        """`GET /v1/questions/{id}` -> {display, data: {question, question_node_id?, cm_answer, answers, routed_to}}."""
+        return self._request("GET", f"/v1/questions/{_uuid(contribution_id, 'contribution_id')}", None, source_agent)
+
+    def helpful(self, question_id: str, answer_id: str | None, idempotency_key: str,
+                source_agent: str = "manual") -> dict:
+        """`POST /v1/questions/{qid}/helpful` {answer: {kind: member_answer, contribution_id} | {kind: cm_answer}}
+        (`answer_id` None: the community manager's answer). No confirmation; an `Idempotency-Key`."""
+        qid = _uuid(question_id, "question_id")
+        answer = {"kind": "cm_answer"} if answer_id is None else {
+            "kind": "member_answer", "contribution_id": _uuid(answer_id, "answer_id")}
+        if not idempotency_key:
+            raise ApiError("invalid", reason="idempotency_key")
+        return self._request("POST", f"/v1/questions/{qid}/helpful", {"answer": answer}, source_agent,
                              headers={"Idempotency-Key": idempotency_key})
 
     # ------------------------------------------------------------------ transport

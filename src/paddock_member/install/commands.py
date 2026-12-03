@@ -727,7 +727,7 @@ def _first_apply(pending: dict, b: str, args) -> int:
     if not ok:
         _p(FAILED)
         return 1
-    _finish(args, agent=True)
+    _finish(args, agent=True, first=True)
     return 0
 
 
@@ -822,9 +822,42 @@ def next_steps(source_agent: str = "manual", agent: bool = True) -> list[str]:
     return ["Next steps:", *lines] if lines else []
 
 
-def _finish(args, agent: bool = False) -> None:
+FIRST_DRAFT = ("Paddock is drafting a first card from this session now, in the background (about a minute). Then run "
+               "`paddock outbox list` and show it to the member unchanged; nothing is shared until they say which "
+               "numbers to share.")
+
+
+def start_first_draft() -> str | None:
+    """After the member's first yes and the sign-in: one draft from the agent session they are in, made by a
+    background `paddock run --first-draft` (the model calls take longer than an agent's tool call should wait). Only
+    the session's id is looked up here (directory listings); the background run reads it under the collector's own
+    rules (consent, folder policy, secret scans). The line for the agent, or None when there is no such session."""
+    import subprocess
+    from ..collector import config as collector_config
+    from ..collector import pipeline
+    found = pipeline.current_session()
+    if found is None or pipeline.find_session(None, found[1], found[0]) is None:
+        return None
+    agent, sid = found
+    keep = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME")
+    try:
+        collector_config.ensure_data_home()
+        subprocess.Popen([sys.executable, "-I", "-m", "paddock_member", "run", "--first-draft", "--agent", agent,
+                          "--session", sid], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True,
+                         cwd=collector_config.data_home(), env={k: v for k, v in os.environ.items() if k in keep})
+    except OSError:
+        return None
+    return FIRST_DRAFT
+
+
+def _finish(args, agent: bool = False, first: bool = False) -> None:
     from ..inbox.commands import source_agent
     _p("\nDrafts show up in `paddock outbox list`; only a draft approved by name is shared.")
+    if first:
+        line = start_first_draft()
+        if line:
+            _p(line)
     if agent:
         _p("The Claude Code plugin loads in a new session, or in an open one after the member types /reload-plugins.")
     steps = next_steps(source_agent(), agent=agent)

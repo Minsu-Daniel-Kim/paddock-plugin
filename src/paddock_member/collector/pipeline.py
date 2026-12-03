@@ -283,6 +283,77 @@ def _run(led: Ledger, now: float | None, dry: bool, force_batch: bool, api=None,
     return _jsonable(stats)
 
 
+def current_session() -> tuple[str, str] | None:
+    """(agent, session id) of the agent session this command runs in, from the agent's environment
+    (`inbox.commands.SESSION_ENVS`), or None."""
+    from ..inbox.commands import SESSION_ENVS
+    for env, agent in SESSION_ENVS:
+        value = (os.environ.get(env) or "").strip()
+        if value and agent in ADAPTERS:
+            return agent, value
+    return None
+
+
+def find_session(led: Ledger | None, session_id: str, agent: str | None = None):
+    """The session file of that session id (directory listings only; no session file is opened), or None."""
+    for name, ad in ADAPTERS.items():
+        if agent is not None and name != agent:
+            continue
+        for sf in ad.discover(beacons(led, name) if led is not None else []):
+            if sf.session_id == session_id:
+                return sf
+    return None
+
+
+def first_draft(session_id: str, agent: str | None = None, now: float | None = None, api=None,
+                wait_s: float = 120.0) -> dict:
+    """Right after the member accepted the notice (the first yes of `paddock setup`): one draft from one
+    session, the one the member is in (or one they named), without waiting for it to settle. Before the consent
+    nothing is opened, exactly as in `run`. The folder policy, the secret scans and the approval rules are the
+    collector's own; the draft waits in the outbox for the member. Other sessions stay history (the baseline)."""
+    if not member_config.consent_ok():
+        return {"skipped": "no_consent"}
+    if not member_config.load()["auto_collect"]:
+        return {"skipped": "auto_collect is off"}
+    deadline = time.time() + wait_s
+    while True:
+        try:
+            with RunLock(config.lock_path()):
+                led = Ledger()
+                try:
+                    return _first_draft(led, session_id, agent, now, api)
+                finally:
+                    led.close()
+        except Locked:
+            if time.time() >= deadline:
+                return {"skipped": "another collector run holds the lock"}
+            time.sleep(2)
+        except LedgerFormatError as e:
+            return {"stopped": str(e)}
+
+
+def _first_draft(led: Ledger, session_id: str, agent: str | None, now: float | None, api=None) -> dict:
+    t0 = time.time()
+    now = now if now is not None else t0
+    stats: dict = {"dry": False, "sessions": Counter(), "chunks": 0, "jobs": 0, "notes": 0,
+                   "extract_failures": Counter(), "drafts": 0, "markers": 0, "first_draft": True}
+    baseline = led.get_meta("baseline")
+    if baseline is None:
+        baseline = now
+        led.set_meta("baseline", baseline)
+    sf = find_session(led, session_id, agent)
+    if sf is None:
+        return {"skipped": "session_not_found"}
+    jobs: dict[str, list] = defaultdict(list)
+    _one_session(led, ADAPTERS[sf.agent], sf, now, baseline, marker_index(led), stats, jobs, first=True)
+    for jk, items in jobs.items():
+        _materialize_job(led, jk, items, now, stats)
+    _extract_pending(led, now, t0, stats)
+    _batches(led, now, stats, True)
+    stats["outbox"] = handoff(led, now, api)
+    return _jsonable(stats)
+
+
 def _jsonable(stats: dict) -> dict:
     return {k: (dict(v) if isinstance(v, Counter) else v) for k, v in stats.items()}
 
@@ -299,18 +370,23 @@ def _is_ours(prompt: str | None) -> bool:
     return bool(prompt) and any(rx.search(prompt) for rx in (_SENTINEL_LINE, *_OLD_SENTINEL_LINES))
 
 
-def _one_session(led, ad, sf, now, baseline, midx, stats, jobs) -> None:
+def _one_session(led, ad, sf, now, baseline, midx, stats, jobs, first: bool = False) -> None:
+    """`first`: the session the member was in when they accepted the notice (`first_draft`): read from its start even
+    though it began before the baseline, and drafted now instead of when it settles."""
     agent = sf.agent
     try:
         st = os.stat(sf.path)
     except OSError:
         return
     row = led.one("SELECT * FROM sessions WHERE agent=? AND sid=?", (agent, sf.session_id))
+    if first and row is not None and row["status"] == "baseline" and not row["chunks"]:
+        led.db.execute("DELETE FROM sessions WHERE agent=? AND sid=?", (agent, sf.session_id))
+        row = None
     mk = dict(midx.get((agent, sf.session_id), {}))
     mk.update(midx.get((agent, os.path.realpath(sf.path)), {}))
     if row is None:
         status, cursor = "new", 0
-        if st.st_mtime < baseline:
+        if st.st_mtime < baseline and not first:
             status, cursor = "baseline", end_cursor(agent, sf.path)
         led.db.execute("INSERT INTO sessions (agent, sid, path, root, first_seen, mtime, size, cursor, status)"
                        " VALUES (?,?,?,?,?,?,?,?,?)", (agent, sf.session_id, sf.path, sf.root, now, st.st_mtime,
@@ -359,7 +435,7 @@ def _one_session(led, ad, sf, now, baseline, midx, stats, jobs) -> None:
         stats["sessions"][f"{agent}:self"] += 1
         return
     chunk_start = row["chunk_start"] or parsed.first_ts or now
-    checkpoint = (parsed.human_prompts >= config.CHECKPOINT_PROMPTS
+    checkpoint = (first or parsed.human_prompts >= config.CHECKPOINT_PROMPTS
                   or now - chunk_start >= config.CHECKPOINT_SECONDS
                   or mk.get("compact", 0) > (row["last_processed"] or 0))
     if not (quiet or ended or checkpoint):

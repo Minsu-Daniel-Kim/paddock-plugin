@@ -1,6 +1,11 @@
 """Member commands that queue, approve and send, and the two that read or retract on the server:
 `outbox list|show|approve|drop`, `contribute --input`, `me`, `retract`.
 
+`outbox list` numbers the waiting drafts (1..N) and prints a batch reference; the member answers once ("1 and 3 to
+alpha") and `outbox approve --batch <b8> --said "<their words>" 1 3 --channels alpha` approves exactly those cards for
+exactly those channels, with the words bound to each approval (`batch.py`). Approving one draft by its
+`<id>@<hash8>` works as before.
+
 Which channels a draft card goes to is part of the approval (`store.audience_hash`, over the server's group IDs).
 `outbox list` shows each draft's default audience (the member's channels whose sharing is `auto`, asked from
 `GET /v1/groups/mine`) with the `<id>@<hash8>` for exactly that audience, and names the `ask` channels separately;
@@ -21,11 +26,13 @@ import sys
 import time
 import uuid
 
+from .. import config
 from ..api import SOURCE_AGENTS, Api, ApiError
 from ..inbox.store import clean
 from ..local import policy, secrets
 from . import audience as audience_mod
 from ..wording import LOGIN_NEEDED, NO_CHANNEL_CARD, card_type_label, outbox_header
+from . import batch as batch_mod
 from . import send, store
 
 CATEGORIES = ("interests", "resources", "technical_problems", "solved", "projects", "availability")
@@ -54,7 +61,8 @@ def _p(*a) -> None:
 
 def register(sub) -> None:
     o = sub.add_parser("outbox", allow_abbrev=False, help="draft cards waiting for your OK: list | show <id> "
-                                      "[--channels a,b] | approve <id>@<hash8>... [--channels a,b] | drop <id>...")
+                                      "[--channels a,b] | approve --batch <b8> --said \"...\" <number>... "
+                                      "[--channels a,b] | approve <id>@<hash8>... | drop <id>...")
     os_ = o.add_subparsers(dest="outbox_cmd")
     ls = os_.add_parser("list", allow_abbrev=False, help="draft cards waiting for your OK")
     ls.add_argument("--all", action="store_true", help="also shared, dropped and blocked drafts")
@@ -64,10 +72,15 @@ def register(sub) -> None:
     sh.add_argument("--channels", dest="groups",
                     help="comma-separated slugs of your channels (none: no channel, only you)")
     sh.add_argument("--format", choices=["markdown", "json"], default="markdown")
-    ap = os_.add_parser("approve", allow_abbrev=False, help="share draft cards the member said yes to, by <id>@<hash8>")
-    ap.add_argument("refs", nargs="+", metavar="<id>@<hash8>")
-    ap.add_argument("--channels", dest="groups",
-                    help="the channels shown by `outbox show <id> --channels ...` (same order not needed)")
+    ap = os_.add_parser("approve", allow_abbrev=False, help="share draft cards the member said yes to: by their "
+                                                             "numbers in `outbox list` or by <id>@<hash8>")
+    ap.add_argument("refs", nargs="+", metavar="<number|all|id@hash8>")
+    ap.add_argument("--channels", "--groups", dest="groups",
+                    help="the channels the member named (comma-separated slugs; none: no channel). Without it: the "
+                         "default channels shown by `outbox list`")
+    ap.add_argument("--batch", help="the batch reference `outbox list` printed (needed with numbers)")
+    ap.add_argument("--said", help="the member's own words from this conversation, verbatim (needed with numbers)")
+    ap.add_argument("--session", help="the agent session reference (default: from the agent's environment)")
     dp = os_.add_parser("drop", allow_abbrev=False, help="drop draft cards the member does not want to share")
     dp.add_argument("refs", nargs="+", metavar="<id>")
     o.set_defaults(func=cmd_outbox)
@@ -185,7 +198,7 @@ def _my_groups(drafts: list[dict]) -> audience_mod.Groups | None:
 def cmd_outbox(args) -> int:
     sub = getattr(args, "outbox_cmd", None) or "list"
     if sub == "approve":
-        return _approve(args.refs, getattr(args, "groups", None))
+        return _approve_cmd(args)
     if sub == "show":
         return _show_draft(args)
     if sub == "drop":
@@ -194,11 +207,17 @@ def cmd_outbox(args) -> int:
             _p(f"{r}: {outcome}")
         _mark_first_review()
         return 0 if all(o == "dropped" for _, o in res) else 1
-    drafts = store.all_drafts()
+    everything = store.all_drafts()
+    drafts = everything
     if not getattr(args, "all", False):
         drafts = [d for d in drafts if d.get("state") in ("pending", "approved", "sending", "quarantined")]
     mine = _my_groups(drafts)
-    views = [_draft_view(d, mine) for d in drafts]
+    waiting = batch_mod.items(everything)
+    numbers = {d["draft_id"]: n for n, d in enumerate(waiting, 1)}
+    default = mine.default() if mine is not None else None
+    bid = batch_mod.batch_id(waiting, default[0] if default else None) if waiting and default is not None else None
+    views = [{**_draft_view(d, mine), "number": numbers.get(d["draft_id"]),
+              "batch": bid if d["draft_id"] in numbers else None} for d in drafts]
     if getattr(args, "format", "markdown") == "json":
         _p(json.dumps(views, ensure_ascii=False, indent=2))
         return 0
@@ -208,13 +227,24 @@ def cmd_outbox(args) -> int:
     _p(outbox_header(len(views)))
     if mine is not None and not mine.rows:
         _p(NO_CHANNEL_CARD)
+    if bid:
+        _p(batch_line(bid, len(waiting)))
     for d, v in zip(drafts, views):
         _print_draft(d, v)
     return 0
 
 
+def batch_line(bid: str, n: int) -> str:
+    example = "1" if n == 1 else "1 3" if n > 2 else "1 2"
+    return (f"Batch {bid} ({n} waiting, numbered below). The member answers once with the numbers they want shared "
+            f"(and the channels, if not the default ones); then run `paddock outbox approve --batch {bid} --said "
+            f"\"<the member's words, verbatim>\" {example}` (add `--channels <slug,slug>` for the channels they "
+            "named). Cards not named keep waiting.")
+
+
 def _print_draft(d: dict, v: dict, groups_flag: str | None = None) -> None:
-    _p(f"\n## {v['ref'] or v['draft_id']}  [{_state_text(d)}]  {card_type_label(v['sharing_category'])}"
+    number = f"  #{v['number']}" if v.get("number") else ""
+    _p(f"\n## {v['ref'] or v['draft_id']}{number}  [{_state_text(d)}]  {card_type_label(v['sharing_category'])}"
        + (f"  (folder {v['folder']})" if v["folder"] else ""))
     _p(v["summary"] or "")
     for line in _audience_lines(v, groups_flag):
@@ -265,15 +295,119 @@ def _show_draft(args) -> int:
     return 0
 
 
-def _approve(refs: list[str], groups_raw: str | None = None) -> int:
+def _approve_cmd(args) -> int:
+    refs = list(args.refs)
+    by_ref = [r for r in refs if "@" in r]
+    if by_ref and len(by_ref) != len(refs):
+        _p("Give either card numbers from `paddock outbox list` (with --batch and --said) or <id>@<hash8> references, "
+           "not both. Nothing was approved.")
+        return 2
+    if by_ref:
+        if args.batch is not None:
+            _p("--batch goes with card numbers, not with <id>@<hash8>. Nothing was approved.")
+            return 2
+        words = None
+        if args.said is not None:
+            words, why = _said(args.said)
+            if words is None:
+                _p(why)
+                return 2
+        return _approve(refs, args.groups, words, args)
+    return _approve_batch(args)
+
+
+def _said(raw: str) -> tuple[str | None, str | None]:
+    from ..groups.confirm import WORDS_MAX, redact_words
+    words = redact_words(raw, 0)
+    if not words:
+        return None, "--said must hold the member's own words from this conversation. Nothing was approved."
+    if len(words) > WORDS_MAX:
+        return None, (f"--said takes up to {WORDS_MAX} characters (now {len(words)}): only the member's sentence, "
+                      "verbatim. Nothing was approved.")
+    return words, None
+
+
+def _approve_batch(args) -> int:
+    """Card numbers of the batch `outbox list` showed, with the member's words."""
+    from ..inbox.commands import session_ref
+    if args.batch is None or args.said is None:
+        _p("Approving by number needs the batch reference and the member's words: `paddock outbox approve --batch "
+           "<b8> --said \"<the member's words>\" <numbers>` (both printed by `paddock outbox list`). Nothing was "
+           "approved.")
+        return 2
+    words, why = _said(args.said)
+    if words is None:
+        _p(why)
+        return 2
     groups = None
-    if groups_raw is not None:
+    if args.groups is not None:
+        groups = audience_mod.parse_slugs(args.groups)
+        if groups is None:
+            _p("--channels takes comma-separated slugs of your channels (for example --channels alpha,beta). "
+               "Nothing was approved.")
+            return 2
+    if not config.consent_ok():
+        _p(LOGIN_NEEDED)
+        return 1
+    api = Api()
+    mine, why = audience_mod.fetch(api)
+    if mine is None:
+        _p(f"error: {GROUPS_WHY.get(why, why)} Nothing was approved.")
+        return 1
+    waiting = batch_mod.items(store.all_drafts())
+    default = mine.default()
+    if not waiting or batch_mod.batch_id(waiting, default[0] if default else None) != args.batch.strip().lower():
+        _p("The waiting drafts changed since the member saw them (new, changed or already handled drafts, or other "
+           "default channels), so nothing was approved. Here they are again; show them to the member and ask again:\n")
+        return _relist(1)
+    picks = batch_mod.parse_picks(args.refs, len(waiting))
+    if picks is None:
+        _p(f"The numbers are 1-{len(waiting)} from the batch shown (or `all`), each once. Nothing was approved.")
+        return 2
+    if groups is not None:
+        resolved, why = mine.resolve(groups)
+        if resolved is None:
+            _p(f"error: {GROUPS_WHY.get(why, why)} Nothing was approved.")
+            return 1
+    elif default is None:
+        _p(f"error: {GROUPS_WHY['no_group_ids']}")
+        return 1
+    else:
+        resolved = default
+    problem = batch_mod.words_problem(words, picks, len(waiting), groups, default[1] if default else [],
+                                      [slug for slug, _, _ in mine.rows])
+    if problem:
+        _p(f"Nothing was approved: {problem}. Approve only what the member's words name, or ask them again.")
+        return 2
+    refs = [store.ref(waiting[n - 1], resolved[0]) for n in picks]
+    extra = {"member_words": words, "session_ref": session_ref(args), "batch": args.batch.strip().lower(),
+             "numbers": picks}
+    rc = _approve(refs, None if groups is None else groups, None, args, extra=extra, api=api)
+    left = len(batch_mod.items(store.all_drafts()))
+    if left:
+        _p(f"Still waiting: {left} draft{'' if left == 1 else 's'} (not approved; `paddock outbox list`).")
+    return rc
+
+
+def _relist(rc: int) -> int:
+    from types import SimpleNamespace
+    cmd_outbox(SimpleNamespace(outbox_cmd="list", all=False, format="markdown"))
+    return rc
+
+
+def _approve(refs: list[str], groups_raw: str | list[str] | None = None, words: str | None = None, args=None,
+             extra: dict | None = None, api: Api | None = None) -> int:
+    groups = groups_raw if isinstance(groups_raw, list) else None
+    if isinstance(groups_raw, str):
         groups = audience_mod.parse_slugs(groups_raw)
         if groups is None:
             _p("--channels takes comma-separated slugs of your channels (for example --channels alpha,beta). "
                "Nothing was approved.")
             return 2
-    results, stats = send.approve(refs, groups=groups)
+    if words is not None and extra is None:
+        from ..inbox.commands import session_ref
+        extra = {"member_words": words, "session_ref": session_ref(args)}
+    results, stats = send.approve(refs, api=api, groups=groups, extra=extra)
     texts = {"approved": "approved", "bad_ref": "the form is <id>@<hash8>", "not_found": "no such draft",
              "hash_mismatch": ("the text or its channels changed. Check again with `paddock outbox list` and approve "
                                "the new hash"),

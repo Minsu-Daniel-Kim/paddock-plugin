@@ -14,7 +14,8 @@ server on a local `http.server` (`fixtures/`). No test talks to the real Paddock
 | `auth/` | `paddock login` / `logout`: the data notice, consent and the Keychain token |
 | `collector/` | session discovery, digests, folder policy, extraction (argv and environment of the agent CLIs), drafts, switches |
 | `send/` | approving and sending drafts: transport, pinned origin, identity binding, retries |
-| `inbox/` | the Paddock inbox: hooks, local copy, answers (by the member's agent with the member's words, or at the member's terminal), messages between connected members |
+| `inbox/` | the Paddock inbox: hooks, local copy, `--peek`, answers, messages between connected members |
+| `knowledge/` | `paddock ask`, `paddock cards show`, channel questions and answers |
 | `install/` | `paddock setup` / `uninstall`, the plugin layout, the skill, member-facing wording, what the public source may contain |
 
 ## Test names with an ID
@@ -33,6 +34,7 @@ one means, so the names stay meaningful here.
 | `MBR_11` | Folder policy and consent: nothing from a folder switched off (or below it, or of unknown origin) is read, extracted or sent; without consent to this build's notice nothing is scanned; every draft comes from one project; `paddock folders off` applies at once, `paddock folders on` changes nothing without the member's words or their terminal |
 | `MBR_12` | A draft approved while logged in as one member, or with one token, is never sent as another; a draft whose earlier request has an unknown result is resent only with the same token |
 | `MBR_13` | The network path: only `api.py` opens connections; a release build talks only to its pinned origin; redirects are refused and the token never follows one; a draft with a secret in it is not sent; only the contract fields are sent; not logged in, nothing is sent; `me` and `retract` (which carry no project content) still work in a switched-off folder |
-| `GRP_22` | The channel commands (`paddock channels ...`, no `groups` alias) draw the server's display shape with no per-kind code and show only suggested commands on the allow-list; every change, and `paddock card-types on|off`, makes no request without the member's words or their terminal; the outbox binds each approval to its channels |
-| `ACT_26` | Answering an introduction (`paddock inbox respond`) runs only with the member's own words (`--said`, run by their agent) or when the member types the confirmation at their own terminal; without either, nothing is sent, also from an agent's tool shell |
+| `GRP_22` | The channel commands (`paddock channels ...`, no `groups` alias) draw the server's display shape with no per-kind code and show only suggested commands on the allow-list; routine changes go without a confirmation (never a made-up terminal one), while joining, sharing existing cards, channel sharing `auto` and `paddock card-types on|off` make no request without the member's words or their terminal; the outbox binds each approval to its channels |
+| `ACT_26` | Answering an introduction (`paddock inbox respond`): the member's own words (`--said`) or the confirmation typed at their own terminal are sent when given; from an agent's tool shell without them the answer goes with no confirmation field, never a claimed terminal one |
+| `CK_24` | The channel knowledge commands (`paddock ask`, `cards show`, `questions`) draw the server's display shape, with other members' text only as quotes; `questions ask` and `questions answer` make no request at all without the member's words or when the text looks like a secret, and send exactly one contribution of the right card kind otherwise |
 | `ACT_28` | Outputs say only what happened to the member's own request (recorded, sent, closed), never anything about the other person's answer, whether they read a message or whether they are waiting |

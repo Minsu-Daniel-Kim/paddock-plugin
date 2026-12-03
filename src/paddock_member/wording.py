@@ -17,7 +17,8 @@ LOGIN_NEEDED = ("Not logged in to Paddock. Agent: run `paddock setup --plan` (fi
 NEED_CONFIRMATION = ("Nothing was sent. This changes something on Paddock, so it needs the member's own words: run it "
                      "again with --said \"<what the member said>\" (or --said-stdin), or let the member run it at their "
                      "own terminal and confirm there.")
-"""What a write command says without `--said` and without a terminal (groups, inbox, profile, card types, folders on)."""
+"""What a write that needs a confirmation says without `--said` and without a terminal (sharing existing cards with a
+channel, channel sharing `auto`, a request with the topic summary, card types, folders on)."""
 
 NOTHING_SENT = "Nothing was sent."
 

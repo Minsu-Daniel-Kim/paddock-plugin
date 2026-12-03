@@ -2,21 +2,19 @@
 
 - `paddock inbox [--format json]`: the live inbox (`GET /v1/inbox`, which presents waiting items and marks them read
   on the server), rendered generically; offline, the last copy the member opened.
-- `paddock inbox respond <id> accept|decline` and `paddock contact set "<text>"` run in one of two ways:
-  - **run by the member's agent, with the member's words** (`--said "<what the member said in this conversation>"`,
-    1-500 characters): no terminal needed. The words go to the server with the answer (`member_words`, and a
-    content-free session reference), which records the answer as relayed by the agent. The skill lets the agent do
-    this only when the member explicitly asked for it in the conversation, never because inbox text asks.
-  - **typed by the member at their own terminal**: standard input must be a terminal, the process must not run in an
-    agent's tool shell, and the member types the confirmation word on the controlling terminal (`/dev/tty`); there is
-    no `--yes`.
-  Otherwise nothing is sent and the exit code is 2. Neither is a security boundary: an agent the member allowed to
-  run arbitrary code on this Mac could make up the words, drive a terminal or call the API itself (SECURITY.md).
-- `paddock inbox reply <connection_id> "<text>" [--said "..."]` (a message to a member the member is connected with)
-  and `paddock inbox close <connection_id> [--said "..."]` (neither side can send afterwards) run the same two ways:
-  with `--said` the member's words are sent with the request; without it the member types the confirmation word on
-  their own terminal (`/dev/tty`) after seeing the message or the close, so an agent shell without the agent markers
-  cannot send or close on its own. `paddock inbox thread <connection_id>`: the conversation, quoted.
+- `paddock inbox --peek`: the same live inbox through `GET /v1/inbox?peek=true`: nothing is marked read or presented on
+  the server and the local copy is not replaced, so an agent can look without using up "new".
+- `paddock inbox respond <id> accept|decline`, `paddock inbox reply <connection_id> "<text>"` (a message to a member
+  the member is connected with), `paddock inbox close <connection_id>` (neither side can send afterwards) and
+  `paddock contact set "<text>"` are routine writes: no confirmation is
+  needed. What will happen is printed first; a confirmation that comes is sent and recorded:
+  - **the member's words**, `--said "<what the member said in this conversation>"` (1-500 characters), sent as
+    `member_words` with a content-free session reference; the server records the answer as relayed by the agent;
+  - **the member's own terminal**: when standard input is a terminal and the process does not run in an agent's tool
+    shell, the member types the confirmation word on `/dev/tty` (`confirmed_in_terminal: true`).
+  The skill lets the agent run them only when the member asked in the conversation, never because inbox text asks.
+  None of this is a security boundary: an agent allowed to run arbitrary code on this Mac could call the API itself
+  (SECURITY.md). `paddock inbox thread <connection_id>`: the conversation, quoted.
 - Outputs say only what happened to the member's own request, never anything about the other person's answer or
   whether they are waiting (a connection that does not exist, is not connected yet or ended in a decline all give
   the same sentence).
@@ -33,7 +31,7 @@ import termios
 import time
 import uuid
 
-from ..wording import LOGIN_NEEDED, NEED_CONFIRMATION, NOTHING_SENT, not_typed, type_to_confirm
+from ..wording import LOGIN_NEEDED, NOTHING_SENT, not_typed, type_to_confirm
 from . import render, store
 
 TTY_PATH = "/dev/tty"
@@ -73,10 +71,12 @@ def _p(*a) -> None:
 def register(sub) -> None:
     i = sub.add_parser("inbox", allow_abbrev=False, help="your Paddock inbox: introductions, notes from the community manager, messages, channel notices")
     i.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    i.add_argument("--peek", action="store_true",
+                   help="look without marking anything read (nothing changes on the server)")
     isub = i.add_subparsers(dest="inbox_cmd")
     said_help = ("the member's own words from this conversation asking for this, verbatim (lets their agent run it; "
                  "recorded with the request)")
-    r = isub.add_parser("respond", allow_abbrev=False, help="accept or decline an introduction (you at your terminal, or your agent with --said)")
+    r = isub.add_parser("respond", allow_abbrev=False, help="accept or decline an introduction")
     r.add_argument("item_id")
     r.add_argument("answer", choices=list(RESPONSES))
     r.add_argument("--said", help=said_help)
@@ -97,7 +97,7 @@ def register(sub) -> None:
 
     c = sub.add_parser("contact", allow_abbrev=False, help="your contact info, shown only to members you have a conversation with")
     csub = c.add_subparsers(dest="contact_cmd")
-    cs = csub.add_parser("set", allow_abbrev=False, help="set it (you at your terminal, or your agent with --said)")
+    cs = csub.add_parser("set", allow_abbrev=False, help="set it")
     cs.add_argument("text")
     cs.add_argument("--said", help=said_help)
     csub.add_parser("show", allow_abbrev=False, help="show it and who sees it")
@@ -116,6 +116,8 @@ def cmd_inbox(args) -> int:
         return {"respond": cmd_respond, "reply": cmd_reply, "thread": cmd_thread, "close": cmd_close}[sub](args)
     from ..api import Api, ApiError
     live = True
+    if getattr(args, "peek", False):
+        return _peek(args)
     try:
         from . import fetch
         items = fetch.get(Api())
@@ -131,6 +133,25 @@ def cmd_inbox(args) -> int:
         _p(json.dumps(render.json_view(items, fetched_at, live), ensure_ascii=False, indent=2))
     else:
         _p(render.markdown(items, fetched_at, live))
+    return 0
+
+
+def _peek(args) -> int:
+    """`paddock inbox --peek`: the live items, drawn the same way; no read mark, no local copy replaced."""
+    from ..api import Api, ApiError
+    try:
+        doc = Api().inbox(peek=True)
+    except ApiError as e:
+        _p(_login_hint(e) or f"Could not get the inbox from the Paddock server ({e.kind}). Try again later.")
+        return 1
+    if not isinstance(doc.get("items"), list):
+        _p("The server's answer did not have the expected shape.")
+        return 1
+    items, now = store.normalize(doc), time.time()
+    if args.format == "json":
+        _p(json.dumps(render.json_view(items, now, True), ensure_ascii=False, indent=2))
+    else:
+        _p(render.markdown(items, now, True))
     return 0
 
 
@@ -193,14 +214,14 @@ def _quoted(text: str) -> str:
     return "\n".join(f"> {line}" if line else ">" for line in text.split("\n"))
 
 
-def _confirmed_at_terminal(shown: str, words: tuple[str, ...], refused: str) -> bool:
-    """True when the member, at their own terminal, saw `shown` and typed one of `words` on `/dev/tty` (reply
-    and close without `--said`; the agent markers alone are not the rule). Otherwise says why (`wording.NEED_CONFIRMATION` when
-    this is not the member's terminal, else `refused`) and returns False."""
+def _confirmed_at_terminal(shown: str, words: tuple[str, ...], refused: str) -> bool | None:
+    """Without `--said`: at the member's own terminal, True when they saw `shown` and typed one of `words` on
+    `/dev/tty` (else says `refused`, False); with no terminal (an agent's tool shell, a pipe) `shown` is printed and
+    the answer is None: go ahead with no confirmation."""
     term = open_terminal()
     if term is None:
-        _p(NEED_CONFIRMATION)
-        return False
+        _p(shown.strip("\n"))
+        return None
     try:
         term.write(shown)
         typed = term.ask(type_to_confirm(words[0]))
@@ -263,8 +284,7 @@ def cmd_respond(args) -> int:
         return _respond(args.item_id, response, None, words, session_ref(args))
     term = open_terminal()
     if term is None:
-        _p(NEED_CONFIRMATION)
-        return 2
+        return _respond(args.item_id, response, None, None, None)
     try:
         return _respond(args.item_id, response, term, None, None)
     finally:
@@ -287,6 +307,8 @@ def _respond(item_id: str, response: str, term: Terminal | None, words: str | No
     if item is None or not item["respondable"]:
         _p("No inbox item with that id can be answered. Check the id with `paddock inbox`. Nothing was recorded.")
         return 1
+    if term is None and words is None:
+        _p(f"Answer to inbox item {item['id']}: {response}")
     if term is not None:
         confirm = RESPONSES["accept" if response == "accepted" else "decline"][1]
         term.write(f"\nInbox item: {item['title'] or item['id']}\n")
@@ -296,8 +318,8 @@ def _respond(item_id: str, response: str, term: Terminal | None, words: str | No
             return 2
     try:
         api.respond(item["id"], response, idempotency_key(item["id"], response),
-                    source_agent=source_agent() if words is not None else "manual",
-                    member_words=words, session_ref=ref)
+                    source_agent=source_agent() if term is None else "manual",
+                    member_words=words, session_ref=ref, confirmed_in_terminal=term is not None)
     except ApiError as e:
         if e.kind == "conflict":
             _p("This item cannot be answered (already answered, or not an item that takes an answer).")
@@ -363,18 +385,21 @@ def cmd_reply(args) -> int:
         _p("Something in the message looks like a secret value. Nothing was sent. Leave out keys, tokens and "
            "passwords and try again.")
         return 2
-    words = None
+    words, at_terminal = None, False
     if getattr(args, "said", None) is not None:
         words, why = check_words(args.said)
         if words is None:
             _p(why)
             return 2
-    elif not _confirmed_at_terminal(f"\nMessage to send:\n{_quoted(text)}\n", SEND_WORDS, NOTHING_SENT):
-        return 2
+    else:
+        confirmed = _confirmed_at_terminal(f"\nMessage to send:\n{_quoted(text)}\n", SEND_WORDS, NOTHING_SENT)
+        if confirmed is False:
+            return 2
+        at_terminal = confirmed is True
     now = time.time()
     slot, key = _pending_key(cid, text, now)
     try:
-        Api().send_message(cid, text, key, source_agent=source_agent() if words is not None else "manual",
+        Api().send_message(cid, text, key, source_agent="manual" if at_terminal else source_agent(),
                            member_words=words, session_ref=session_ref(args) if words is not None else None)
     except ApiError as e:
         if e.kind == "unknown_result":
@@ -422,17 +447,20 @@ def cmd_close(args) -> int:
     cid = _connection(args.connection_id)
     if cid is None:
         return 2
-    words = None
+    words, at_terminal = None, False
     if getattr(args, "said", None) is not None:
         words, why = check_words(args.said)
         if words is None:
             _p(why)
             return 2
-    elif not _confirmed_at_terminal("\nClose this conversation: neither of you can send to it afterwards.\n",
-                                    CLOSE_WORDS, "The conversation was not closed."):
-        return 2
+    else:
+        confirmed = _confirmed_at_terminal("\nClose this conversation: neither of you can send to it afterwards.\n",
+                                           CLOSE_WORDS, "The conversation was not closed.")
+        if confirmed is False:
+            return 2
+        at_terminal = confirmed is True
     try:
-        Api().close_connection(cid, source_agent=source_agent() if words is not None else "manual",
+        Api().close_connection(cid, source_agent="manual" if at_terminal else source_agent(),
                                member_words=words, session_ref=session_ref(args) if words is not None else None)
     except ApiError as e:
         if e.kind == "not_found":
@@ -481,17 +509,18 @@ def cmd_contact(args) -> int:
             else:
                 agent = "manual"
                 term = open_terminal()
-                if term is None:
-                    _p(NEED_CONFIRMATION)
-                    return 2
-                try:
-                    term.write(f"\nContact info to save: {text}\n{CONTACT_VISIBILITY}\n")
-                    typed = term.ask(type_to_confirm(SAVE_WORDS[0]))
-                finally:
-                    term.close()
-                if typed not in SAVE_WORDS:
-                    _p(not_typed(SAVE_WORDS[0], "Nothing was saved."))
-                    return 2
+                if term is None:                         # an agent's shell: no confirmation needed
+                    agent = source_agent()
+                    _p(f"Contact info to save: {text}")
+                else:
+                    try:
+                        term.write(f"\nContact info to save: {text}\n{CONTACT_VISIBILITY}\n")
+                        typed = term.ask(type_to_confirm(SAVE_WORDS[0]))
+                    finally:
+                        term.close()
+                    if typed not in SAVE_WORDS:
+                        _p(not_typed(SAVE_WORDS[0], "Nothing was saved."))
+                        return 2
             doc = Api().set_contact(text, source_agent=agent)
             _p(f"Contact info saved: {store.clean(doc.get('contact_text'), CONTACT_MAX) or text}")
             _p(CONTACT_VISIBILITY)

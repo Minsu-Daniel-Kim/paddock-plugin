@@ -34,7 +34,7 @@ browser to sign in (Google, GitHub or an email code). Paste this to your agent:
 Read github.com/Minsu-Daniel-Kim/paddock-plugin and install Paddock for me.
 ```
 
-Or type it yourself: `uv tool install git+https://github.com/Minsu-Daniel-Kim/paddock-plugin@v0.2.1`, then
+Or type it yourself: `uv tool install git+https://github.com/Minsu-Daniel-Kim/paddock-plugin@v0.2.2`, then
 `paddock setup`.
 
 ## Your first hour
@@ -203,7 +203,7 @@ the code it cites; `api.py` is the only module that opens a network connection.
 If your user asked you to install Paddock, run every command yourself. Your user only agrees in their own words and
 signs in in the browser.
 
-1. **Install:** `uv tool install git+https://github.com/Minsu-Daniel-Kim/paddock-plugin@v0.2.1` (if `paddock` is not
+1. **Install:** `uv tool install git+https://github.com/Minsu-Daniel-Kim/paddock-plugin@v0.2.2` (if `paddock` is not
    on the PATH, run it as `"$(uv tool dir --bin)/paddock"`).
 2. **Ask the one question:** run `paddock setup --plan` and show its output to your user unchanged. It is one question
    that carries the data-notice summary, what setup will do on this Mac and a line asking for folders to keep out. If

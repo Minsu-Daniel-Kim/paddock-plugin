@@ -29,6 +29,12 @@ def register(sub) -> None:
 
     r = sub.add_parser("run", description="One collector run now (the hooks start it in the background).")
     r.add_argument("--force-batch", action="store_true")
+    r.add_argument("--first-draft", action="store_true",
+                   help="one draft now from one session (default: the agent session this runs in); setup starts it "
+                        "after the member's first yes")
+    r.add_argument("--session", help="with --first-draft: the session id to draft from")
+    r.add_argument("--agent", choices=["claude_code", "codex", "gemini_cli", "antigravity"],
+                   help="with --first-draft: the agent of --session")
     r.set_defaults(func=cmd_run)
 
     pv = sub.add_parser("preview", help="what would be shared, and which secret types were masked")
@@ -57,6 +63,17 @@ def cmd_hook(args) -> int:
 
 def cmd_run(args) -> int:
     from . import pipeline
+    if getattr(args, "first_draft", False):
+        agent, sid = args.agent, (args.session or "").strip()
+        if not sid:
+            found = pipeline.current_session()
+            if found is None:
+                _p(json.dumps({"skipped": "no_session"}))
+                return 1
+            agent, sid = found
+        stats = pipeline.first_draft(sid, agent)
+        _p(json.dumps(stats, indent=2, sort_keys=True, ensure_ascii=False))
+        return 1 if "stopped" in stats else 0
     stats = pipeline.run(force_batch=args.force_batch)
     _p(json.dumps(stats, indent=2, sort_keys=True, ensure_ascii=False))
     return 1 if "stopped" in stats else 0

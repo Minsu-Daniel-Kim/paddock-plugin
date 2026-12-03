@@ -3,8 +3,8 @@
 - `whoami`: `GET /v1/me`: who this Mac is logged in as (handle, name, member id), the API origin and the data notice
   version accepted here. No token is printed.
 - `devices`: `GET /v1/me/devices`, the member's devices (credentials) drawn from the server's display shape, then each
-  device's id for `revoke`. `devices revoke <id>`: after the member confirmed (at their terminal, typing `revoke`, or their
-  agent with the member's own words, `--said`), `POST /v1/me/devices/<id>/revoke`. Revoking this Mac's own device
+  device's id for `revoke`. `devices revoke <id>`: `POST /v1/me/devices/<id>/revoke`, with no confirmation needed
+  (at the member's terminal they type `revoke`, and their agent's `--said` words are kept). Revoking this Mac's own device
   also removes its token from the Keychain (as `paddock logout` does).
 """
 
@@ -108,7 +108,7 @@ def _revoke(api, args, devices: list[dict]) -> int:
     shown = (f"Revoke this device's login: {target['label'] or '-'} ({target['created_at'] or '-'})"
              + (" (this Mac: revoking it logs this Mac out)" if target["current"] else "")
              + "\nA revoked device's token can never be used again.")
-    go, _, _ = confirm(args, shown, REVOKE_WORDS)
+    go, _, _, _ = confirm(args, shown, REVOKE_WORDS)
     if not go:
         return 2
     try:
@@ -138,7 +138,7 @@ def register(sub) -> None:
     d = sub.add_parser("devices", help="the devices logged in to your Paddock account; revoke one")
     d.add_argument("--format", choices=["markdown", "json"], default="markdown")
     dsub = d.add_subparsers(dest="devices_cmd")
-    r = dsub.add_parser("revoke", help="revoke a device's login (you at your terminal, or your agent with --said)")
+    r = dsub.add_parser("revoke", help="revoke a device's login")
     r.add_argument("credential_id")
     r.add_argument("--said", help="the member's own words from this conversation asking for this, verbatim")
     r.add_argument("--session", help="the agent session reference (default: from the agent's environment)")

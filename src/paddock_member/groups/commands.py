@@ -6,9 +6,12 @@ Reads, run at once: `paddock channels` (my channels and my waiting requests), `b
 `topics <slug> [--tree]`, `members <slug> [--topic T]`, `member <slug> @handle`, `requests <slug>`, `invites <slug>`,
 and the read-only `--preview` of `request` and `leave`.
 
-Changes, each only with one confirmation (`confirm.py`: the member's words with `--said`, or the member at their own
-terminal), decided before the first request: `request`, `cancel`, `join`, `leave`, `share-existing`, `sharing`,
-`create`, `edit`, `invite`, `invites <slug> revoke <id>`, `approve`, `deny`, `remove`, `role`, `connect`.
+Changes: `request`, `cancel`, `join`, `leave`, `share-existing`, `sharing`, `create`, `edit`, `invite`,
+`invites <slug> revoke <id>`, `approve`, `deny`, `remove`, `role`, `connect`. Routine changes go without a confirmation
+(shown, then sent; `--said` or the member's terminal, when there, is sent too). The ones
+that widen what others see need one, decided before the first request (`confirm.py`: the member's words with
+`--said`, or the member at their own terminal): `join` (without one it shows the channel and joins nothing),
+`share-existing`, `sharing <slug> auto`, `request --share-profile`.
 
 - Texts other people will read (`--note`, `--description`, `--name`, `--why`) are checked on this Mac before anything
   is sent: lengths, and no secret-looking value (`local/secrets.py`); the server checks them again.
@@ -51,6 +54,9 @@ NOTE_MAX = 200
 WHY_MAX = 300
 USES_MAX = 200
 DAYS_MAX = 30
+# An invite link's default: 25 uses, 30 days.
+USES_DEFAULT = 25
+DAYS_DEFAULT = 30
 POLICIES = ("open", "request", "invite")
 POLICY_LABELS = {"open": "open (anyone can join at once; listed)", "request": "request to join (an admin accepts; listed)",
                  "invite": "invite only (not listed)"}
@@ -275,7 +281,7 @@ def _send(api, conf: Confirmation, method: str, slug: str | None, sub: str, fiel
     from ..api import ApiError
     try:
         doc = api.group_write(method, slug, sub, fields, _key(), source_agent(), member_words=conf.words,
-                              session_ref=conf.session_ref)
+                              session_ref=conf.session_ref, confirmed_in_terminal=conf.at_terminal)
     except ApiError as e:
         _p(error_text(e) + ("" if e.kind == "unknown_result" else " " + NOTHING_CHANGED))
         return 1
@@ -283,9 +289,10 @@ def _send(api, conf: Confirmation, method: str, slug: str | None, sub: str, fiel
     return 0
 
 
-def _change(args, slug: str | None, method: str, sub: str, fields: dict, shown: str, words: tuple[str, str]) -> int:
-    """A change with nothing to look up first: confirmation, then the one request."""
-    conf = Confirmation.open(args)
+def _change(args, slug: str | None, method: str, sub: str, fields: dict, shown: str, words: tuple[str, str],
+            required: bool = False) -> int:
+    """A change with nothing to look up first: confirmation (when one is needed or comes), then the one request."""
+    conf = Confirmation.open(args, required)
     if conf is None:
         return 2
     with conf:
@@ -307,7 +314,7 @@ def cmd_share_existing(args) -> int:
         return 2
     shown = (f"Share your existing cards with @{slug} too. {JOIN_VISIBLE} To undo, leave the channel or take the "
              "cards down.")
-    return _change(args, slug, "POST", "share-existing", {}, shown, ("share",))
+    return _change(args, slug, "POST", "share-existing", {}, shown, ("share",), required=True)
 
 
 def cmd_sharing(args) -> int:
@@ -315,7 +322,7 @@ def cmd_sharing(args) -> int:
     if slug is None:
         return 2
     shown = f"Channel sharing for @{slug} -> {CHANNEL_SHARING_LABELS[args.mode]}."
-    return _change(args, slug, "PUT", "sharing", {"mode": args.mode}, shown, ("save",))
+    return _change(args, slug, "PUT", "sharing", {"mode": args.mode}, shown, ("save",), required=args.mode == "auto")
 
 
 def cmd_remove(args) -> int:
@@ -345,14 +352,16 @@ def cmd_connect(args) -> int:
     if handle is None:
         _p("Give the handle of the member you want an introduction to (for example @sam). " + NOTHING_SENT)
         return 2
-    why, problem = _text(args.why, WHY_MAX, "--why")
-    if why is None:
+    why, problem = (None, None) if args.why is None else _text(args.why, WHY_MAX, "--why")
+    if args.why is not None and why is None:
         _p(f"{problem} {NOTHING_SENT}")
         return 2
     if not _secret_rule_check(why):
         return 2
-    shown = f"Send an introduction request to @{handle} in @{slug}. They will see this reason:\n{_quoted(why)}"
-    return _change(args, slug, "POST", "connect", {"handle": handle, "why": why}, shown, ("send",))
+    shown = (f"Send an introduction request to @{handle} in @{slug}. "
+             + (f"They will see this reason:\n{_quoted(why)}" if why else "No reason given."))
+    return _change(args, slug, "POST", "connect", {"handle": handle, **({"why": why} if why else {})}, shown,
+                   ("send",))
 
 
 def _secret_rule_check(*texts: str | None) -> bool:
@@ -372,7 +381,7 @@ def cmd_invite(args) -> int:
     if args.handle is not None:
         handle = _handle(args.handle)
         if handle is None or args.uses is not None or args.days is not None:
-            _p("A handle invite is `paddock channels invite <slug> @handle` only (7 days, one use); --uses and --days "
+            _p("A handle invite is `paddock channels invite <slug> @handle` only (30 days, one use); --uses and --days "
                "are for links. " + NOTHING_SENT)
             return 2
         fields["invitee_handle"] = handle
@@ -381,14 +390,12 @@ def cmd_invite(args) -> int:
         if args.uses is not None and not 1 <= args.uses <= USES_MAX or args.days is not None and not 1 <= args.days <= DAYS_MAX:
             _p(f"--uses is 1-{USES_MAX} and --days is 1-{DAYS_MAX}. " + NOTHING_SENT)
             return 2
-        if args.uses is not None:
-            fields["max_uses"] = args.uses
-        if args.days is not None:
-            fields["expires_days"] = args.days
-        shown = (f"Make an invite link for @{slug}"
-                 + (f" ({args.days} days" if args.days else " (default days") + (f", {args.uses} uses)" if args.uses
-                                                                                else ", default uses)")
-                 + ". Anyone with the link joins without approval. The link is shown only once, in this output.")
+        args.uses = USES_DEFAULT if args.uses is None else args.uses
+        args.days = DAYS_DEFAULT if args.days is None else args.days
+        fields["max_uses"] = args.uses
+        fields["expires_days"] = args.days
+        shown = (f"Make an invite link for @{slug} ({args.days} days, {args.uses} uses). Anyone with the link joins "
+                 "without approval. The link is shown only once, in this output.")
     conf = Confirmation.open(args)
     if conf is None:
         return 2
@@ -398,7 +405,7 @@ def cmd_invite(args) -> int:
         api = _api()
         try:
             doc = api.group_write("POST", slug, "invites", fields, _key(), source_agent(), member_words=conf.words,
-                                  session_ref=conf.session_ref)
+                                  session_ref=conf.session_ref, confirmed_in_terminal=conf.at_terminal)
         except ApiError as e:
             _p(error_text(e) + ("" if e.kind == "unknown_result" else " " + NOTHING_CHANGED))
             return 1
@@ -446,16 +453,16 @@ def cmd_create(args) -> int:
            + NOTHING_SENT)
         return 2
     name, why = _text(args.name, NAME_MAX, "--name")
-    intro, why2 = _text(args.intro, INTRO_MAX, "--description", multiline=True)
-    if name is None or intro is None:
+    intro, why2 = (None, None) if args.intro is None else _text(args.intro, INTRO_MAX, "--description", multiline=True)
+    if name is None or (args.intro is not None and intro is None):
         _p(f"{why or why2} {NOTHING_SENT}")
         return 2
     if not _secret_rule_check(name, intro):
         return 2
     shown = "\n".join([PUBLIC_SENTENCE, "", f"New channel: {name} (@{slug}) · {POLICY_LABELS[args.policy]}",
-                       "Channel description, in full:", _quoted(intro)])
-    return _change(args, None, "POST", "", {"slug": slug, "name": name, "intro": intro, "policy": args.policy}, shown,
-                   ("create",))
+                       *(["Channel description, in full:", _quoted(intro)] if intro else ["No description."])])
+    fields = {"slug": slug, "name": name, "policy": args.policy, **({"intro": intro} if intro else {})}
+    return _change(args, None, "POST", "", fields, shown, ("create",))
 
 
 def cmd_edit(args) -> int:
@@ -608,7 +615,7 @@ def cmd_join(args) -> int:
         if term is None:
             return _join_preview_only(args, code, slug)
         term.close()
-    conf = Confirmation.open(args)
+    conf = Confirmation.open(args, required=True)
     if conf is None:
         return 2
     with conf:
@@ -670,10 +677,10 @@ def cmd_request(args) -> int:
     if slug is None:
         return 2
     note = None
-    if args.note is not None or not args.preview:
+    if args.note is not None:
         note, why = _text(args.note, NOTE_MAX, "--note")
         if note is None:
-            _p(f"{why} Give one line for the channel's admins with --note. {NOTHING_SENT}")
+            _p(f"{why} Leave --note out to send no note. {NOTHING_SENT}")
             return 2
         if not _secret_rule_check(note):
             return 2
@@ -708,7 +715,7 @@ def cmd_request(args) -> int:
         _p("To send your topic summary too, first show the member the summary of `paddock channels request <slug> "
            "--share-profile --preview` unchanged, then give its summary_digest with --summary-digest. " + NOTHING_SENT)
         return 2
-    conf = Confirmation.open(args)
+    conf = Confirmation.open(args, required=bool(args.share_profile))
     if conf is None:
         return 2
     with conf:
@@ -727,16 +734,17 @@ def cmd_request(args) -> int:
             lines, digest = checked
             conf.show("\n".join(lines))
         base = (f"Ask to join @{slug}. {request_visible(bool(args.share_profile))}"
-                + f"\nRequest note:\n{_quoted(note)}")
+                + (f"\nRequest note:\n{_quoted(note)}" if note else "\nNo request note."))
         if not conf.ask(base, ("send",)):
             return 2
         for _attempt in range(3):
-            fields = {"note": note, "share_profile": bool(args.share_profile)}
+            fields = {"share_profile": bool(args.share_profile), **({"note": note} if note else {})}
             if args.share_profile:
                 fields["summary_digest"] = digest
             try:
                 doc = api.group_write("POST", slug, "requests", fields, _key(), source_agent(),
-                                      member_words=conf.words, session_ref=conf.session_ref)
+                                      member_words=conf.words, session_ref=conf.session_ref,
+                                      confirmed_in_terminal=conf.at_terminal)
             except ApiError as e:
                 if e.message_code != "groups.summary_changed":
                     _p(error_text(e) + ("" if e.kind == "unknown_result" else " " + NOTHING_CHANGED))
@@ -817,8 +825,7 @@ def register(sub) -> None:
     write = [fmt, said]
 
     g = sub.add_parser("channels", allow_abbrev=False, parents=[fmt],
-                       help="your Paddock channels: find, look at, join, ask to join, leave, manage (changes only with "
-                            "your words or at your terminal)")
+                       help="your Paddock channels: find, look at, join, ask to join, leave, manage")
     gs = g.add_subparsers(dest="groups_cmd", metavar="<subcommand>")
     p = gs.add_parser("browse", allow_abbrev=False, parents=[fmt], help="find listed channels")
     p.add_argument("words", nargs="*")
@@ -858,8 +865,8 @@ def register(sub) -> None:
     p = gs.add_parser("create", allow_abbrev=False, parents=write, help="create a channel")
     p.add_argument("--slug", required=True)
     p.add_argument("--name", required=True)
-    p.add_argument("--description", dest="intro", required=True,
-                   help="the channel description: one paragraph, public to everyone who finds the channel")
+    p.add_argument("--description", dest="intro",
+                   help="optional: the channel description, one paragraph, public to everyone who finds the channel")
     p.add_argument("--policy", choices=list(POLICIES), default="request")
     p = gs.add_parser("edit", allow_abbrev=False, parents=write,
                       help="change a channel's name, description or joining policy (admins)")
@@ -895,5 +902,5 @@ def register(sub) -> None:
                       help="send an introduction request to a member of your channel")
     p.add_argument("slug")
     p.add_argument("handle", metavar="@handle")
-    p.add_argument("--why", required=True, help="why you want to talk (up to 300 characters; they read it)")
+    p.add_argument("--why", help="optional: why you want to talk (up to 300 characters; they read it)")
     g.set_defaults(func=cmd_groups)

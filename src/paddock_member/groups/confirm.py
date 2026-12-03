@@ -1,6 +1,10 @@
-"""The one confirmation every channel change needs, decided before any request is made.
+"""The confirmation of a channel change, decided before any request is made.
 
-Two ways, as for the inbox answers and the profile:
+From client v0.2.2 on, routine channel changes need none: without `--said` and
+without the member's terminal the change is shown on standard output and sent with no confirmation (`optional`). Changes
+that widen what others see keep needing one (`required`): `join`, `share-existing`, `sharing <slug> auto` and
+`request --share-profile`. A confirmation that comes is sent and recorded. Two ways, as for the inbox answers and the
+profile:
 - **the member's words**: their agent passes what the member said in this conversation, verbatim (`--said`, 1-500
   characters). The words go to the server with the change (`member_words`, with a content-free reference to the agent
   session); what the change is about is printed to standard output first, so it is in the conversation too. Before
@@ -9,7 +13,8 @@ Two ways, as for the inbox answers and the profile:
 - **the member's terminal**: standard input is a terminal, no agent tool-shell marker is set, and the member types the
   confirmation word on `/dev/tty` after seeing what will change (`confirmed_in_terminal: true`). There is no `--yes`.
 
-With neither, `Confirmation.open` says why and returns None, and the command ends before its first request. This
+With neither, a required confirmation makes `Confirmation.open` say why and return None, and the command ends before its
+first request. This
 guards against an agent's mistake; it is not a security boundary against an agent allowed to run arbitrary code on
 this Mac (SECURITY.md).
 """
@@ -98,8 +103,14 @@ class Confirmation:
         self.terminal = terminal
         self.quiet = quiet          # `--format json`: what is shown before the change goes to standard error
 
+    @property
+    def at_terminal(self) -> bool:
+        """True when the member confirms at their own terminal (`confirmed_in_terminal: true` is then sent)."""
+        return self.terminal is not None
+
     @classmethod
-    def open(cls, args) -> Confirmation | None:
+    def open(cls, args, required: bool = False) -> Confirmation | None:
+        """`required`: a change that widens sharing; otherwise a missing confirmation is fine."""
         said = getattr(args, "said", None)
         if said is not None:
             words, why = _words(said)
@@ -109,8 +120,10 @@ class Confirmation:
             return cls(words, _session_ref(args), None, getattr(args, "format", None) == "json")
         term = member_terminal()
         if term is None:
-            _say(NEED_CONFIRMATION)
-            return None
+            if required:
+                _say(NEED_CONFIRMATION)
+                return None
+            return cls(None, None, None, getattr(args, "format", None) == "json")
         return cls(None, None, term)
 
     def ask(self, shown: str, words: tuple[str, ...]) -> bool:

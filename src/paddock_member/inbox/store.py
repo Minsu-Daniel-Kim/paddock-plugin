@@ -52,7 +52,8 @@ MAX_SESSIONS = 50
 MAX_FACTS = 20
 MAX_ACTIONS = 10
 MAX_QUOTES = 10
-QUOTED_BY = ("group_admin", "member", "requester", "sender")
+QUOTED_BY = ("group_admin", "member", "requester", "sender", "author", "asker", "answerer", "community_manager")
+_SOURCE_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 STATUSES = ("new", "seen", "answered")
 # Kinds whose preview keeps no body: a message is another member's text, so the agent hooks say only that it
 # arrived and from whom; the member reads it with `paddock inbox` or `paddock inbox thread`.
@@ -203,8 +204,11 @@ def normalize_item(raw: object) -> dict | None:
         if isinstance(q, dict):
             text = clean(q.get("text"), LIMITS["quoted"], multiline=True)
             if text:
+                srcs = q.get("sources") if isinstance(q.get("sources"), list) else []
+                cards = [c for c in srcs if isinstance(c, str) and _SOURCE_ID.fullmatch(c)][:20]
                 quoted.append({"by": q.get("by") if q.get("by") in QUOTED_BY else "other", "text": text,
-                               "flag": "suspected_manipulation" if q.get("flag") == "suspected_manipulation" else None})
+                               "flag": "suspected_manipulation" if q.get("flag") == "suspected_manipulation" else None,
+                               **({"sources": cards} if cards else {})})
     kind, status, created = clean(raw.get("kind"), 40), clean(raw.get("status"), 20), clean(raw.get("created_at"), 40)
     return {"id": iid, "kind": kind if _KIND.match(kind) else "other",
             "created_at": created if _TIME.match(created) else "",

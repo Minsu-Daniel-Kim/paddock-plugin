@@ -9,7 +9,6 @@ import io
 import json
 import os
 import stat
-import subprocess
 import sys
 import textwrap
 import time
@@ -215,31 +214,23 @@ def test_invisible_characters_are_removed_and_separators_become_lines(env):
 
 # ----------------------------------------------------------------------------- respond
 
-def test_ACT_26_respond_refuses_without_tty(env, server, capsys):
-    """An agent's tool has no terminal: `paddock inbox respond` records nothing, opens no connection and exits 2 with
-    the "member's own terminal" message; there is no `--yes`; a fresh process without a controlling terminal (as an
-    agent starts it) is refused the same way."""
+def test_ACT_26_respond_without_tty_sends_no_confirmation(env, server, capsys):
+    """Mission 12 relaxation: an agent's tool has no terminal, and `paddock inbox respond` then records the answer with
+    no confirmation field (never a made-up `confirmed_in_terminal`); there is still no `--yes`."""
     it = item()
     server.inbox[MEMBER_A] = [it]
     monkey_stdin = io.StringIO("accept\n")
     sys_stdin, sys.stdin = sys.stdin, monkey_stdin
     try:
-        assert cli.main(["inbox", "respond", it["id"], "accept"]) == 2
+        assert cli.main(["inbox", "respond", it["id"], "accept"]) == 0
     finally:
         sys.stdin = sys_stdin
-    assert commands.NEED_CONFIRMATION in capsys.readouterr().out
-    assert server.requests == [] and server.responses == {}
+    assert capsys.readouterr().out.endswith(commands.RECORDED + "\n")
+    [post] = server.respond_posts()
+    assert post["body"] == {"response": "accepted"}
     with pytest.raises(SystemExit) as e:
         cli.main(["inbox", "respond", it["id"], "accept", "--yes"])
     assert e.value.code == 2
-    capsys.readouterr()
-    cp = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {SRC!r}); "
-                         "from paddock_member import cli; sys.exit(cli.main(sys.argv[1:]))",
-                         "inbox", "respond", it["id"], "accept"],
-                        stdin=subprocess.DEVNULL, capture_output=True, timeout=10, start_new_session=True,
-                        env=os.environ.copy())
-    assert cp.returncode == 2 and commands.NEED_CONFIRMATION.encode() in cp.stdout
-    assert server.requests == []
 
 
 def test_respond_requires_typed_confirmation(env, server, terminal):
@@ -272,14 +263,16 @@ def test_respond_requires_typed_confirmation(env, server, terminal):
 @pytest.mark.parametrize("marker", ["CLAUDECODE", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID", "GEMINI_CLI"])
 def test_respond_refused_inside_an_agent_tool_shell_even_with_a_terminal(env, server, terminal, monkeypatch, marker,
                                                                          capsys):
-    """An agent tool that runs commands in a pseudo-terminal it can type into is still refused when its shell carries
-    the agent's marker: nothing is asked on the terminal and nothing is sent."""
+    """An agent tool that runs commands in a pseudo-terminal it can type into is never taken for the member's terminal
+    when its shell carries the agent's marker: nothing is asked on the terminal and the answer never claims
+    `confirmed_in_terminal`."""
     it = item()
     server.inbox[MEMBER_A] = [it]
     monkeypatch.setenv(marker, "1")
-    assert run_at_terminal(terminal, ["inbox", "respond", it["id"], "accept"], None) == 2
-    assert "to go ahead" not in terminal.drain() and server.requests == []
-    assert commands.NEED_CONFIRMATION in capsys.readouterr().out
+    assert run_at_terminal(terminal, ["inbox", "respond", it["id"], "accept"], None) == 0
+    assert "to go ahead" not in terminal.drain()
+    [post] = server.respond_posts()
+    assert "confirmed_in_terminal" not in post["body"]
 
 
 def test_ACT_28_respond_output_has_no_counterpart_state(env, server, terminal, capsys):
@@ -329,10 +322,10 @@ def test_contact_set_and_show(env, server, terminal, capsys):
     assert GH not in capsys.readouterr().out
 
 
-def test_contact_set_refuses_without_terminal(env, server, capsys, monkeypatch):
+def test_contact_set_without_terminal_needs_no_words(env, server, capsys, monkeypatch):
     monkeypatch.setattr(sys, "stdin", io.StringIO("save\n"))
-    assert cli.main(["contact", "set", "telegram @synthetic_member"]) == 2
-    assert commands.NEED_CONFIRMATION in capsys.readouterr().out and server.requests == []
+    assert cli.main(["contact", "set", "telegram @synthetic_member"]) == 0
+    assert server.contacts[MEMBER_A] == "telegram @synthetic_member"
 
 
 # ----------------------------------------------------------------------------- framing
