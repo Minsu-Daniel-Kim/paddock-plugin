@@ -165,7 +165,7 @@ def cmd_doctor(args) -> int:
     problems: list[str] = []
 
     me, login = None, ""
-    notice_ok = member_config.accepted_notice_version() == member_config.NOTICE_VERSION
+    notice_ok = member_config.consent_ok()
     try:
         api_mod.api_origin()
         try:
@@ -183,7 +183,7 @@ def cmd_doctor(args) -> int:
         login = f"server address error ({e.kind})"
         problems.append(f"server address error ({e.kind})")
     if not notice_ok:
-        login += "; data notice not agreed yet"
+        login += "; not signed in on this Mac yet, so nothing is read"
     _p(f"Login: {login}")
 
     sw = switches.load()
@@ -273,8 +273,7 @@ def _doctor_verbose(sw: dict, drafts: list[dict], states: Counter, collector_lin
         _p(f"Server: {api_mod.api_origin()}")
     except api_mod.ApiError as e:
         _p(f"Server address error: {e.kind}")
-    v = member_config.accepted_notice_version()
-    _p(f"Data notice: {'v%d agreed' % v if v == member_config.NOTICE_VERSION else 'not agreed (paddock login)'}")
+    _p("Signed in on this Mac: " + ("yes" if member_config.consent_ok() else "no, nothing is read yet (paddock login)"))
     _p(f"Switches: auto_collect={'on' if sw['auto_collect'] else 'off'} "
        f"ask_before_send={'on' if sw['ask_before_send'] else 'off'} (mode {switches.mode(sw)}, "
        f"first_review_done={sw.get('first_review_done')})")

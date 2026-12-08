@@ -37,6 +37,7 @@ import argparse
 import hashlib
 import json
 import re
+import shlex
 import sys
 import uuid
 from urllib.parse import urlsplit
@@ -242,13 +243,41 @@ def cmd_topics(args) -> int:
     return 2 if slug is None else _read(args, lambda api: api.group_topics(slug, args.tree, source_agent()))
 
 
+MEMBERS_CURSOR = re.compile(r"[0-2]\.[a-z0-9][a-z0-9-]{0,62}")
+
+
 def cmd_members(args) -> int:
+    """One page of the channel's members (`--limit`, 1-30, default 20 on the server); `--cursor` takes the next page
+    the previous one named."""
+    from ..api import ApiError
     slug = _need_slug(args.slug)
     topic = clean(args.topic, 100) if args.topic else None
     if slug is None:
         return 2
+    cursor = (args.cursor or "").strip() or None
+    if cursor is not None and not MEMBERS_CURSOR.fullmatch(cursor):
+        _p("--cursor takes the value the previous page printed (Next page). " + NOTHING_SENT)
+        return 2
+    if args.limit is not None and not 1 <= args.limit <= 30:
+        _p("--limit is 1-30. " + NOTHING_SENT)
+        return 2
     from ..knowledge.channels import add_points
-    return _read(args, lambda api: add_points(api, slug, api.group_members(slug, topic, source_agent())))
+    try:
+        api = _api()
+        doc = add_points(api, slug, api.group_members(slug, topic, source_agent(), cursor=cursor, limit=args.limit))
+    except ApiError as e:
+        _p(error_text(e))
+        return 1
+    _show(doc, args.format)
+    nxt = _data(doc).get("next_cursor")
+    if args.format != "json" and isinstance(nxt, str) and MEMBERS_CURSOR.fullmatch(nxt):
+        more = [f"paddock channels members {slug}"]
+        if topic:
+            more.append(f"--topic {shlex.quote(topic)}")
+        if args.limit is not None:
+            more.append(f"--limit {args.limit}")
+        _p(f"Next page: `{' '.join(more)} --cursor {nxt}`")
+    return 0
 
 
 def cmd_member(args) -> int:
@@ -856,9 +885,12 @@ def register(sub) -> None:
     p = gs.add_parser("topics", allow_abbrev=False, parents=[fmt], help="a channel's topic map")
     p.add_argument("slug")
     p.add_argument("--tree", action="store_true")
-    p = gs.add_parser("members", allow_abbrev=False, parents=[fmt], help="a channel's members (members only)")
+    p = gs.add_parser("members", allow_abbrev=False, parents=[fmt], help="a channel's members, one page at a time "
+                                                                          "(members only)")
     p.add_argument("slug")
     p.add_argument("--topic")
+    p.add_argument("--cursor", help="the next page, as the previous page printed it")
+    p.add_argument("--limit", type=int, help="members per page, 1-30 (default 20)")
     p = gs.add_parser("member", allow_abbrev=False, parents=[fmt], help="one member's topic profile (members only)")
     p.add_argument("slug")
     p.add_argument("handle", metavar="@handle")

@@ -35,8 +35,10 @@ _HASH_SLUG = re.compile(r"(?<![A-Za-z0-9_])#([a-z0-9][a-z0-9-]{1,28}[a-z0-9])(?!
 
 
 def items(drafts: list[dict]) -> list[dict]:
-    """The drafts of the batch, in the order `outbox list` shows them."""
-    return [d for d in drafts if d.get("state") in APPROVABLE]
+    """The drafts of the batch, in the order `outbox list` shows them. A profile draft (`kind: bootstrap`) is never in
+    a batch: it is approved on its own, by reference, with named channels and the member's words."""
+    return [d for d in drafts if d.get("state") in APPROVABLE
+            and (d.get("contribute_context") or {}).get("kind") != "bootstrap"]
 
 
 def batch_id(batch_items: list[dict], default_ids: list[str] | None) -> str:

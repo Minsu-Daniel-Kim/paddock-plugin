@@ -4,13 +4,14 @@ The client talks only to the Paddock API (`api.py`). The server starts the login
 provider's own codes, and gives this client a `poll_token` (a credential while the login lasts), a `user_code` and the
 verification URL the member opens. This module knows no provider address, endpoint or client id.
 
-`start(api, consent, ...)`, after the member accepted the notice (`login.py`; no request is made before that):
+`start(api, ...)` (`login.py` prints the data notice lines first; completing the sign-in in the browser is the
+member's OK to it, so no agreement is asked or sent):
 1. `POST /v1/auth/login/start` (the Keychain token of this origin, if any, goes along as the same-device proof: when
    it is a valid token of the member who logs in, the server knows this Mac is not a new device and sends no new-device
    notice; it never joins the login to another member);
 2. the poll token goes into the Keychain item `paddock-login` right away (`keychain.store_poll_token`), and
    `~/.paddock/login_pending.json` (mode 600) keeps what `--continue` needs and is not secret: the origin, the
-   code and URLs, the expiry and interval, and the consent (method, the member's words, the notice digest);
+   code and URLs, the expiry and interval;
 3. the code and the URL are shown (`verification_uri_complete`, else `verification_uri` with the code to type), and
    the browser is opened only for an `https` URL;
 4. the login is polled every `interval` seconds (`wait`): 428 keeps waiting, 429 waits the interval the server gives,
@@ -18,7 +19,8 @@ verification URL the member opens. This module knows no provider address, endpoi
    `expires_in`;
 5. on success the token goes into the Keychain (`keychain.store` replaces the earlier item; when that fails the
    earlier item is unchanged), the local inbox copies of the earlier login are removed (`_clear_member_state`),
-   `consent.json` records the notice version (3) and the method, and the poll token item and the pending file are removed.
+   `consent.json` records the sign-in (notice version 4, method `sign_in`): from then on the collector may read; the
+   poll token item and the pending file are removed.
    When the server asks for a handle, the member is asked at their terminal, or told the next command when there is
    none.
 
@@ -37,17 +39,15 @@ import secrets
 import sys
 import time
 import webbrowser
-from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from paddock_member import __version__
 from paddock_member import config as member_config
 from paddock_member.auth import keychain
 from paddock_member.auth.consent import write_consent
-from paddock_member.auth.notice import NOTICE_DIGEST, NOTICE_VERSION
+from paddock_member.auth.notice import NOTICE_VERSION
 
-__all__ = ["CONTINUE_WAIT_S", "EXIT_PENDING", "Consent", "client_label", "clear_pending", "pending_path", "resume",
-           "start"]
+__all__ = ["CONTINUE_WAIT_S", "EXIT_PENDING", "SIGN_IN", "clear_pending", "pending_path", "resume", "start"]
 
 PENDING_FILE = "login_pending.json"
 PENDING_SCHEMA = 1
@@ -70,34 +70,8 @@ _now = time.time
 open_browser = webbrowser.open
 
 
-@dataclass(frozen=True)
-class Consent:
-    """How the member accepted the notice: `terminal`, or `member_words` with their words and the digest of the text
-    their agent showed them (and a content-free reference to the agent session)."""
-
-    method: str
-    member_words: str | None = None
-    session_ref: str | None = None
-    notice_digest: str | None = None
-
-    def body(self) -> dict:
-        if self.method == "terminal":
-            return {"method": "terminal"}
-        out = {"method": "member_words", "member_words": self.member_words, "notice_digest": self.notice_digest}
-        if self.session_ref:
-            out["session_ref"] = self.session_ref
-        return out
-
-    @classmethod
-    def from_record(cls, raw: object) -> Consent | None:
-        if not isinstance(raw, dict):
-            return None
-        if raw.get("method") == "terminal":
-            return cls("terminal")
-        words, digest, ref = raw.get("member_words"), raw.get("notice_digest"), raw.get("session_ref")
-        if raw.get("method") == "member_words" and isinstance(words, str) and words and digest == NOTICE_DIGEST:
-            return cls("member_words", words, ref if isinstance(ref, str) and ref else None, digest)
-        return None
+SIGN_IN = "sign_in"
+"""The method `consent.json` records: the completed browser sign-in is the member's OK to the data notice."""
 
 
 def _out(text: str) -> None:
@@ -205,9 +179,9 @@ def _show(state: dict, *, open_it: bool) -> None:
 LOGIN_CONTINUE = "paddock login --continue"
 
 
-def start(api, consent: Consent, *, wait: float | None, tty=None, source_agent: str = "manual",
+def start(api, *, wait: float | None, tty=None, source_agent: str = "manual",
           label: str | None = None, again: str = LOGIN_CONTINUE, ask_handle: bool = True) -> int:
-    """Start a login (after consent) and wait up to `wait` seconds (`None`: until the code expires; 0: not at all).
+    """Start a login and wait up to `wait` seconds (`None`: until the code expires; 0: not at all).
     `label` is the device name the member chose (`check_label`), else `default_label()`; it is shown before it is sent.
     `again` is the command that keeps waiting (the first `paddock setup` passes `paddock setup --continue`), and
     `ask_handle=False` leaves the handle to the caller's next steps."""
@@ -239,12 +213,8 @@ def start(api, consent: Consent, *, wait: float | None, tty=None, source_agent: 
         _err(f"paddock login: could not keep the sign-in state in the Keychain ({e}). Nothing was saved.")
         return 1
     now = _now()
-    record = {"method": consent.method}
-    if consent.method == "member_words":
-        record.update({"member_words": consent.member_words, "notice_digest": consent.notice_digest,
-                       "session_ref": consent.session_ref})
-    state = {"schema": PENDING_SCHEMA, "origin": origin, "notice_version": NOTICE_VERSION, "consent": record,
-             "started_at": now, "expires_at": now + fields["expires_in"], **fields}
+    state = {"schema": PENDING_SCHEMA, "origin": origin, "started_at": now, "expires_at": now + fields["expires_in"],
+             **fields}
     try:
         _write_pending(state)
     except OSError:
@@ -257,7 +227,7 @@ def start(api, consent: Consent, *, wait: float | None, tty=None, source_agent: 
         _out(f"The code is valid for about {minutes} minutes. After signing in in the browser, finish with `{again}`.")
         return 0
     _out(f"Waiting for the sign-in… (up to {max(1, round(fields['expires_in'] / 60))} minutes)")
-    return _wait(api, state, poll_token, consent, wait=wait, tty=tty, sleep_first=True, source_agent=source_agent,
+    return _wait(api, state, poll_token, wait=wait, tty=tty, sleep_first=True, source_agent=source_agent,
                  again=again, ask_handle=ask_handle)
 
 
@@ -270,9 +240,8 @@ def resume(api, *, wait: float | None, tty=None, source_agent: str = "manual", a
         poll_token = keychain.read_poll_token(origin)
     except keychain.KeychainError:
         poll_token = None
-    consent = Consent.from_record(state.get("consent")) if state else None
-    if (state is None or poll_token is None or consent is None or state.get("origin") != origin
-            or state.get("notice_version") != NOTICE_VERSION or not isinstance(state.get("expires_at"), (int, float))
+    if (state is None or poll_token is None or state.get("origin") != origin
+            or not isinstance(state.get("expires_at"), (int, float))
             or not isinstance(state.get("interval"), int) or not isinstance(state.get("user_code"), str)
             or not isinstance(state.get("verification_uri"), str)):
         clear_pending(origin)
@@ -284,11 +253,11 @@ def resume(api, *, wait: float | None, tty=None, source_agent: str = "manual", a
         return 1
     _show(state, open_it=False)
     _out("Waiting for the sign-in…")
-    return _wait(api, state, poll_token, consent, wait=wait, tty=tty, sleep_first=False, source_agent=source_agent,
+    return _wait(api, state, poll_token, wait=wait, tty=tty, sleep_first=False, source_agent=source_agent,
                  again=again, ask_handle=ask_handle)
 
 
-def _wait(api, state: dict, poll_token: str, consent: Consent, *, wait: float | None, tty, sleep_first: bool,
+def _wait(api, state: dict, poll_token: str, *, wait: float | None, tty, sleep_first: bool,
           source_agent: str, again: str = LOGIN_CONTINUE, ask_handle: bool = True) -> int:
     from paddock_member.api import ApiError
 
@@ -313,7 +282,7 @@ def _wait(api, state: dict, poll_token: str, consent: Consent, *, wait: float | 
             if delay:
                 _sleep(delay)
             try:
-                result = api.login_poll(poll_token, NOTICE_VERSION, consent.body(), source_agent)
+                result = api.login_poll(poll_token, source_agent)
             except ApiError as e:
                 outcome = _poll_error(e)
                 if outcome == "wait":
@@ -337,7 +306,7 @@ def _wait(api, state: dict, poll_token: str, consent: Consent, *, wait: float | 
         _err(f"paddock login: stopped waiting. `{again}` waits for the same login.")
         return 130
     try:
-        return _finish(api, state, result, consent, tty=tty, source_agent=source_agent, ask_handle=ask_handle)
+        return _finish(api, state, result, tty=tty, source_agent=source_agent, ask_handle=ask_handle)
     except KeyboardInterrupt:
         # The server already ended this login (the token is in its one answer): nothing is left to continue.
         clear_pending(origin)
@@ -358,15 +327,15 @@ def _poll_error(e) -> str:
         return "paddock login: the sign-in was declined in the browser. Nothing was saved."
     if code == "login.email_unverified":
         return "paddock login: the email is not verified, so no login was made. Verify it and try again."
-    if code == "login.notice_outdated":
-        return ("paddock login: the server's data notice differs from this client's. Update the client and log in "
-                "again. Nothing was saved.")
+    if code == "login.notice_outdated":     # only a server older than this client still answers it
+        return ("paddock login: the Paddock server is older than this client and refused the sign-in. Try again "
+                "later. Nothing was saved.")
     if e.status == 410:
         return "paddock login: the sign-in timed out or already ended. Start again with `paddock login`."
     return f"paddock login: the login failed ({code or e.kind}). Nothing was saved."
 
 
-def _finish(api, state: dict, result: dict, consent: Consent, *, tty, source_agent: str, ask_handle: bool = True) -> int:
+def _finish(api, state: dict, result: dict, *, tty, source_agent: str, ask_handle: bool = True) -> int:
     origin = state["origin"]
     token = result.get("token") if isinstance(result, dict) else None
     clear_pending(origin)  # the attempt is over on the server either way: the token is in this answer only
@@ -389,9 +358,10 @@ def _finish(api, state: dict, result: dict, consent: Consent, *, tty, source_age
     member = result.get("member") if isinstance(result.get("member"), dict) else {}
     _clear_member_state(token_fp, member.get("member_id"))
     try:
-        write_consent(NOTICE_VERSION, origin, consent.method)
+        write_consent(NOTICE_VERSION, origin, SIGN_IN)
     except OSError:
-        _err("paddock login: logged in, but the consent record (consent.json) could not be written. Collection starts only once it exists.")
+        _err("paddock login: logged in, but the sign-in record (consent.json) could not be written. Collection starts "
+             "only once it exists.")
         return 1
     from paddock_member.inbox.store import clean
 

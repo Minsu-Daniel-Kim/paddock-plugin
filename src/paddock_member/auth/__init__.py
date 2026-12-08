@@ -4,15 +4,16 @@ The rest of the client uses only these three:
 - `register(subparsers, origin=None)`: adds `login`, `logout`, `whoami` and `devices` (each sets
   `func(args) -> int`).
 - `read_token(origin) -> str | None`: the token for that API origin from the Keychain, read right before a request.
-- `accepted_notice_version() -> int | None`: the data notice version the member accepted (`consent.json`).
+- `accepted_notice_version() -> int | None`: the data notice version of the sign-in record (`consent.json`), `None`
+  before the first completed sign-in on this Mac.
 - `delete_tokens(origin) -> bool`: after the account was deleted (`paddock account delete`), remove this Mac's
   Keychain items for that origin (the member token and a login's poll token).
 
-and, for the first `paddock setup` (one question for the notice and the setup):
-- `notice_summary() -> str`, `notice_digest() -> str`: the data notice summary and the digest of summary + full;
-- `login_with_words(words, args, *, again, wait) -> int`: the notice consent with the member's words, then the login
-  (`device.start`), waiting up to `wait` seconds; `continue_login(*, again, wait) -> int` keeps waiting
-  (`device.resume`). Both return 0 (logged in), `device.EXIT_PENDING` (3, still waiting) or another code (failed).
+and, for the first `paddock setup` (one question for the setup, with the data notice lines):
+- `notice_lines() -> str`, `notice_digest() -> str`: the notice lines shown before the sign-in and their digest;
+- `start_login(args, *, again, wait) -> int`: the browser sign-in (`device.start`; completing it is the member's OK to
+  the notice), waiting up to `wait` seconds; `continue_login(*, again, wait) -> int` keeps waiting (`device.resume`).
+  Both return 0 (logged in), `device.EXIT_PENDING` (3, still waiting) or another code (failed).
 
 Standard library only; requests go through `paddock_member.api`.
 """
@@ -22,8 +23,8 @@ from __future__ import annotations
 from paddock_member.auth import keychain
 from paddock_member.auth.consent import accepted_notice_version
 
-__all__ = ["EXIT_PENDING", "accepted_notice_version", "continue_login", "delete_tokens", "login_with_words",
-           "notice_digest", "notice_summary", "read_token", "register"]
+__all__ = ["EXIT_PENDING", "accepted_notice_version", "continue_login", "delete_tokens", "notice_digest",
+           "notice_lines", "read_token", "register", "start_login"]
 
 EXIT_PENDING = 3
 """`device.EXIT_PENDING`: the sign-in is still waiting (repeated here so callers need not import `device`)."""
@@ -56,10 +57,10 @@ def delete_tokens(origin: str) -> bool:
     return ok
 
 
-def notice_summary() -> str:
-    from paddock_member.auth.notice import NOTICE_SUMMARY
+def notice_lines() -> str:
+    from paddock_member.auth.login import notice_lines as lines
 
-    return NOTICE_SUMMARY
+    return lines()
 
 
 def notice_digest() -> str:
@@ -68,25 +69,20 @@ def notice_digest() -> str:
     return NOTICE_DIGEST
 
 
-def login_with_words(words: str, args, *, again: str, wait: float) -> int:  # noqa: ANN001  argparse namespace
-    """The member accepted the notice in their own words (checked and redacted as `paddock login --said` does): start
-    the login and wait up to `wait` seconds. No request when the words are refused."""
+def start_login(args, *, again: str, wait: float) -> int:  # noqa: ANN001  argparse namespace
+    """Start the browser sign-in and wait up to `wait` seconds (the first `paddock setup`, after the member's yes)."""
     import sys
 
     from paddock_member import api as api_mod
-    from paddock_member.auth import device, login
+    from paddock_member.auth import device
     from paddock_member.inbox.commands import source_agent
 
-    consent, why = login.words_consent(words, device.NOTICE_DIGEST, args, prefix="paddock setup")
-    if consent is None:
-        print(why, file=sys.stderr)
-        return 2
     try:
         api = api_mod.Api()
     except api_mod.ApiError as e:
         print(f"paddock setup: the server address cannot be used ({e.kind}). Nothing was sent.", file=sys.stderr)
         return 1
-    return device.start(api, consent, wait=wait, source_agent=source_agent(), again=again, ask_handle=False)
+    return device.start(api, wait=wait, source_agent=source_agent(), again=again, ask_handle=False)
 
 
 def continue_login(*, again: str, wait: float) -> int:

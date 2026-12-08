@@ -76,7 +76,8 @@ def member_facing_texts(tmp_path, monkeypatch) -> dict[str, str]:
         "gemini-extension.json": json.dumps({k: gemini[k] for k in ("description", "settings")}, ensure_ascii=False),
         "pyproject.toml description": package["description"],
         "paddock --help": cli.build_parser().description,
-        "SECURITY.md": (ROOT / "SECURITY.md").read_text(encoding="utf-8"),
+        # The data notice is Daniel's approved wording, kept verbatim (it says "coding-agent sessions").
+        "SECURITY.md": (ROOT / "SECURITY.md").read_text(encoding="utf-8").replace(notice.NOTICE_TEXT, ""),
     }
     for doc in PUBLIC_DOCS:
         text = (ROOT / doc).read_text(encoding="utf-8")
@@ -96,11 +97,11 @@ def test_no_nitro_in_member_facing_texts(tmp_path, monkeypatch):
     assert prompts.PROMPT_VERSION == "card-v3"                # the prompt wording changed, so its version did
     front = texts["plugins/paddock/skills/paddock/SKILL.md"].split("---")[1]
     assert "share this with my channel" in front              # the English trigger example that used to name Nitro
-    # Notice v3 names no community: questions go to the public repository's issues. The data folder is `~/.paddock`
+    # Notice v4 names no community: questions go to the public repository's issues. The data folder is `~/.paddock`
     # since ADR-023 Q-ADR023-3 (M11-22), so the folder path is no longer an exception.
-    full = notice.NOTICE_SUMMARY + notice.NOTICE_FULL
+    full = notice.NOTICE_LINES + notice.NOTICE_TEXT
     assert "github.com/Minsu-Daniel-Kim/paddock-plugin/issues" in full and "nitro" not in full.lower()
-    assert notice.NOTICE_VERSION == 3
+    assert notice.NOTICE_VERSION == 4
     assert member_config.paddock_dir().endswith("/.paddock") and not hasattr(member_config, "nitro_dir")
 
 
@@ -255,7 +256,7 @@ def test_MBR_13_member_screens_one_language_and_member_terms():
     docs = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "VISION.md", *SKILL.rglob("*.md")]
     for f in docs:
         # The approved data notice is kept word for word (it counts "contributions" in a channel).
-        text = f.read_text(encoding="utf-8").replace(notice.NOTICE_SUMMARY, "").replace(notice.NOTICE_FULL, "")
+        text = f.read_text(encoding="utf-8").replace(notice.NOTICE_TEXT, "")
         found += [(f.name, m.group(0)) for m in OLD_TERMS.finditer(text)]
         found += [(f.name, "Korean")] if HANGUL.search(text) else []
     sources = [f for f in (ROOT / "src" / "paddock_member").rglob("*.py") if f.name not in CARD_CONTENT_FILES]

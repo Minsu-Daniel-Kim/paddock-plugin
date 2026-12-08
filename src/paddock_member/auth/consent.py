@@ -1,10 +1,10 @@
-"""The member's consent record `~/.paddock/consent.json` (mode 600).
+"""The sign-in record `~/.paddock/consent.json` (mode 600), written once the browser sign-in completed.
 
-`{"schema": 1, "notice_version": <n>, "accepted_at": "<UTC ISO 8601>", "api_origin": "<origin>", "method": <m>}`, where
-`method` is how the notice was accepted at login: `terminal` (typed on the member's terminal) or `member_words` (the
-member's words to their agent, `--said`); `null` for a record written before v2. Never the token, never the words (the
-server keeps those with the login). `accepted_notice_version()` is what the collector checks before reading or
-extracting anything: `None` when there is no record or it is not a valid schema-1 record.
+`{"schema": 1, "notice_version": <n>, "accepted_at": "<UTC ISO 8601>", "api_origin": "<origin>", "method": <m>}`.
+Completing the sign-in is the member's OK to the data notice (no agreement step since v0.2.4), so `method` is `sign_in`;
+records written by earlier clients say `terminal` or `member_words`, or `null` before v2. Never the token, never any
+words. `accepted_notice_version()` is what the collector checks before reading or extracting anything: `None` when there
+is no record or it is not a valid schema-1 record (nothing is read before the first sign-in on this Mac).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 __all__ = ["CONSENT_METHODS", "CONSENT_SCHEMA", "accepted_notice_version", "consent_path", "write_consent"]
 
 CONSENT_SCHEMA = 1
-CONSENT_METHODS = ("terminal", "member_words")
+CONSENT_METHODS = ("sign_in", "terminal", "member_words")
 
 
 def consent_path() -> Path:

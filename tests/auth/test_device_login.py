@@ -27,11 +27,11 @@ from typing import Any
 
 import pytest
 
-from fixtures.server import MEMBER_A, MEMBER_NEW, SERVER_NOTICE_DIGEST, VERIFICATION_URI, FakeServer
+from fixtures.server import MEMBER_A, MEMBER_NEW, SERVER_NOTICE_VERSION, VERIFICATION_URI, FakeServer
 from paddock_member import api
 from paddock_member.auth import device, keychain, login, read_token, register
 from paddock_member.auth.consent import consent_path
-from paddock_member.auth.notice import NOTICE_DIGEST, NOTICE_FULL, NOTICE_SUMMARY
+from paddock_member.auth.notice import NOTICE_DIGEST, NOTICE_LINES, NOTICE_TEXT
 
 ROOT = Path(__file__).resolve().parents[4]
 CLIENT = Path(__file__).resolve().parents[2]
@@ -66,12 +66,10 @@ def _in_thread(fn: Callable[[], int]) -> tuple[threading.Thread, list[int]]:
     return thread, rc
 
 
-def _terminal_login(term: Terminal, argv: list[str] | None = None, answer: str = "agree",
-                    handle: str | None = None) -> int:
-    """`paddock login` at the member's terminal: the notice, the typed answer, then the server login."""
+def _terminal_login(term: Terminal, argv: list[str] | None = None, handle: str | None = None) -> int:
+    """`paddock login` at the member's terminal: the notice lines, then the server login (signing in in the browser is
+    the member's OK; nothing is typed for the notice)."""
     thread, rc = _in_thread(lambda: _run(argv or ["login"]))
-    term.wait_for("> ")
-    term.type(answer + "\n")
     if handle is not None:
         term.wait_for("Pick your Paddock handle")
         term.type(handle + "\n")
@@ -89,68 +87,67 @@ def _origin() -> str:
     return api.api_origin()
 
 
-def _spec_blocks() -> tuple[str, str]:
-    """The security-data §13.5 summary and full blocks (the first two code blocks of the section)."""
+def _spec_block() -> str:
+    """The security-data §13.5 notice block (the first code block of the section)."""
     spec_path = ROOT / "docs" / "specs" / "security-data.md"
     if not spec_path.exists():  # the public plugin repository ships without the server specs
         pytest.skip("security-data.md is only in the Paddock monorepo")
     spec = spec_path.read_text("utf-8")
     blocks = re.findall(r"```\n(.*?)```", spec[spec.index("### 13.5"):], re.S)
-    assert len(blocks) >= 2
-    return blocks[0], blocks[1]
+    assert blocks
+    return blocks[0]
 
 
-# ------------------------------------------------------------------------------------------ consent before anything
+# ------------------------------------------------------------------------------------ the notice is the sign-in
 
 
-@pytest.mark.parametrize("way", ["terminal_refused", "no_terminal"])
-def test_IDN_10_no_consent_no_request(login_server: FakeServer, home: Path, terminal: Terminal, clock: Any,
-                                      browser: list[str], monkeypatch: pytest.MonkeyPatch,
-                                      capsys: pytest.CaptureFixture[str], way: str) -> None:
-    """IDN-10 (a): any answer but `agree` at the terminal, or no terminal and no member's words: no request at all, no
-    Keychain item (token or poll token), no consent.json, no pending login."""
-    if way == "terminal_refused":
-        assert _terminal_login(terminal, answer="no") == 1
-        assert NOTICE_SUMMARY.splitlines()[0] in terminal.drain()
-    else:
-        monkeypatch.setattr(login, "TTY_PATH", "/nonexistent/paddock-tty")
-        assert _run(["login"]) == 2
-    assert login_server.requests == [] and browser == []
-    assert read_token(_origin()) is None and keychain.read_poll_token(_origin()) is None
-    assert not consent_path().exists() and not os.path.exists(device.pending_path())
-    assert "nothing was sent" in capsys.readouterr().err.lower()
+def test_IDN_10_login_shows_the_notice_lines_and_sends_no_consent(login_server: FakeServer, home: Path,
+                                                                  terminal: Terminal, clock: Any, browser: list[str],
+                                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    """IDN-10 (notice decision 2026-12-07): `paddock login` prints the notice lines (what is never sent, switched-off
+    folders, approval, the SECURITY.md link) before the sign-in starts and asks nothing; the poll carries only the poll
+    token; after the browser sign-in `consent.json` records notice v4 with the method `sign_in` (before it, nothing)."""
+    login_server.needs_handle = False
+    seen: list[bool] = []
+    clock.on_sleep.append(lambda: seen.append(consent_path().exists()))
+    assert _terminal_login(terminal) == 0
+    out = capsys.readouterr().out
+    assert out.index(login.NOTICE_HEADER) < out.index(NOTICE_LINES.splitlines()[0]) < out.index("RRGQ-BJVS")
+    assert NOTICE_LINES in out and "SECURITY.md" in NOTICE_LINES and len(NOTICE_LINES.splitlines()) == 4
+    assert seen and not any(seen)                       # no sign-in record while the browser sign-in is open
+    assert all(set(p["body"]) == {"poll_token"} for p in login_server.login_polls())
+    record = json.loads(consent_path().read_text("utf-8"))
+    assert (record["notice_version"], record["method"]) == (SERVER_NOTICE_VERSION, "sign_in")
 
 
-def test_IDN_10_agent_shell_markers_never_take_terminal_consent(login_server: FakeServer, home: Path,
-                                                                terminal: Terminal, monkeypatch: pytest.MonkeyPatch,
-                                                                capsys: pytest.CaptureFixture[str]) -> None:
-    """IDN-10: inside an agent's tool shell (its environment markers), a terminal that happens to be there is not the
-    member's: the notice is not shown there and nothing is sent; the member's words path is named instead."""
-    monkeypatch.setenv("CLAUDECODE", "1")
-    assert _run(["login"]) == 2
-    assert login_server.requests == [] and NOTICE_SUMMARY.splitlines()[0] not in terminal.drain()
-    assert "--show-notice" in capsys.readouterr().err
+@pytest.mark.parametrize("marker", ["CLAUDECODE", "CODEX_THREAD_ID", "GEMINI_CLI"])
+def test_IDN_10_agent_shell_starts_the_sign_in_without_the_terminal(login_server: FakeServer, home: Path,
+                                                                     terminal: Terminal, browser: list[str],
+                                                                     monkeypatch: pytest.MonkeyPatch,
+                                                                     capsys: pytest.CaptureFixture[str],
+                                                                     marker: str) -> None:
+    """IDN-10: inside an agent's tool shell (its environment markers) a terminal that happens to be there is not the
+    member's: nothing is shown or asked there; the sign-in starts, nothing is waited for, `--continue` waits."""
+    monkeypatch.setenv(marker, "1")
+    assert _run(["login"]) == 0
+    assert len(login_server.login_starts()) == 1 and login_server.login_polls() == []
+    assert terminal.drain() == "" and "paddock login --continue" in capsys.readouterr().out
+    assert not consent_path().exists()
 
 
-def test_IDN_10_show_notice_matches_spec(capsys: pytest.CaptureFixture[str]) -> None:
-    """IDN-10: `paddock login --show-notice` prints the security-data §13.5 v3 summary block character for character
-    and `--show-notice --full` the full block, each followed by the one digest (SHA-256 of summary + full, first 16
-    hex), which is the server's digest; no request."""
-    summary, full = _spec_blocks()
+def test_IDN_10_show_notice_matches_spec(login_server: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
+    """IDN-10: `paddock login --show-notice` prints the security-data §13.5 v4 block character for character (the same
+    text as the server's `NOTICE_TEXT`) and starts nothing."""
+    block = _spec_block()
     assert _run(["login", "--show-notice"]) == 0
-    out = capsys.readouterr()
-    assert out.out == summary + f"\nnotice_digest: {NOTICE_DIGEST}\n"
-    assert _run(["login", "--show-notice", "--full"]) == 0
-    assert capsys.readouterr().out == full + f"\nnotice_digest: {NOTICE_DIGEST}\n"
-    assert (NOTICE_SUMMARY, NOTICE_FULL) == (summary, full)
-    assert NOTICE_DIGEST == hashlib.sha256((summary + full).encode("utf-8")).hexdigest()[:16] == SERVER_NOTICE_DIGEST
-    assert f"--notice-digest {NOTICE_DIGEST} --said" in out.err
+    assert capsys.readouterr().out == block == NOTICE_TEXT
+    assert login_server.requests == []
     server_notice = ROOT / "paddock" / "core" / "contracts" / "notice.py"
     spec = importlib.util.spec_from_file_location("server_notice", server_notice)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert (mod.NOTICE_SUMMARY, mod.NOTICE_FULL, mod.NOTICE_DIGEST) == (NOTICE_SUMMARY, NOTICE_FULL, NOTICE_DIGEST)
+    assert (mod.NOTICE_TEXT, mod.NOTICE_VERSION) == (NOTICE_TEXT, SERVER_NOTICE_VERSION)
 
 
 # ------------------------------------------------------------------------------------ the agent's shell (no terminal)
@@ -190,48 +187,35 @@ def _agent_run(tmp_path: Path, server: FakeServer, keychain_file: Path, argv: li
 AGENT_SESSION = {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "synthetic-agent-session-7"}
 
 
-@pytest.mark.parametrize("case", ["said_only", "digest_only", "wrong_digest", "both"])
-def test_IDN_10_agent_consent_needs_digest_and_said(login_server: FakeServer, tmp_path: Path, test_keychain: Path,
-                                                    case: str) -> None:
-    """IDN-10 (i): without a terminal, `--said` alone, `--notice-digest` alone and a digest that is not the notice's
-    send nothing and store nothing; both together start the login (code and link shown, browser opened, nothing
-    waited for), and `--continue` sends `{method: member_words, member_words, notice_digest, session_ref}` and stores
-    the token in the Keychain only."""
-    words = "네, 안내 다 읽었고 동의해요"
+@pytest.mark.parametrize("argv", [["login"], ["login", "--notice-digest", "0" * 16, "--said", "네, 동의해요"]])
+def test_IDN_10_agent_login_needs_no_words(login_server: FakeServer, tmp_path: Path, test_keychain: Path,
+                                           argv: list[str]) -> None:
+    """IDN-10 (notice decision 2026-12-07): without a terminal, `paddock login` starts the sign-in with no words (code
+    and link shown, browser opened, nothing waited for); the v0.2.3 options are accepted and ignored. `--continue`
+    sends only the poll token and stores the token in the Keychain only; no words are kept anywhere."""
     login_server.next_token = token = _token()
     login_server.needs_handle = True
-    argv = {"said_only": ["login", "--said", words],
-            "digest_only": ["login", "--notice-digest", NOTICE_DIGEST],
-            "wrong_digest": ["login", "--notice-digest", "0" * 16, "--said", words],
-            "both": ["login", "--notice-digest", NOTICE_DIGEST, "--said", words]}[case]
     done = _agent_run(tmp_path, login_server, test_keychain, argv, AGENT_SESSION)
     origin = _origin()
-    if case != "both":
-        assert done.returncode == 2, done.stderr
-        assert login_server.requests == []
-        assert read_token(origin) is None and keychain.read_poll_token(origin) is None
-        assert not consent_path().exists() and not os.path.exists(device.pending_path())
-        assert "Nothing was sent" in done.stderr
-        return
     assert done.returncode == 0, done.stderr
     assert "RRGQ-BJVS" in done.stdout and "paddock login --continue" in done.stdout
+    assert NOTICE_LINES.splitlines()[0] in done.stdout
     assert (tmp_path / "opened.txt").read_text().split() == [f"{VERIFICATION_URI}?user_code=RRGQ-BJVS"]
     assert len(login_server.login_starts()) == 1 and login_server.login_polls() == []
     assert keychain.read_poll_token(origin) is not None and read_token(origin) is None
+    assert not consent_path().exists()                  # nothing may be read before the sign-in completes
     done = _agent_run(tmp_path, login_server, test_keychain, ["login", "--continue"], AGENT_SESSION)
     assert done.returncode == 0, done.stderr
     [poll] = login_server.login_polls()
-    ref = "claude_code:" + hashlib.sha256(AGENT_SESSION["CLAUDE_CODE_SESSION_ID"].encode()).hexdigest()[:12]
-    assert poll["body"]["consent"] == {"method": "member_words", "member_words": words,
-                                       "notice_digest": SERVER_NOTICE_DIGEST, "session_ref": ref}
-    assert poll["body"]["notice_version"] == 3 and "authorization" not in poll["headers"]
+    assert set(poll["body"]) == {"poll_token"} and "authorization" not in poll["headers"]
     assert poll["headers"]["x-paddock-source-agent"] == "claude_code"
     assert read_token(origin) == token and keychain.read_poll_token(origin) is None
     record = json.loads(consent_path().read_text("utf-8"))
-    assert (record["notice_version"], record["method"]) == (3, "member_words")
+    assert (record["notice_version"], record["method"]) == (SERVER_NOTICE_VERSION, "sign_in")
     assert not os.path.exists(device.pending_path())
     assert "paddock profile set --handle avery-sample --said" in done.stdout     # no terminal: the next command
     assert token not in done.stdout + done.stderr
+    assert _files_holding(Path(os.environ["HOME"]), "동의해요") == []
 
 
 def test_IDN_10_continue_resumes(login_server: FakeServer, tmp_path: Path, test_keychain: Path) -> None:
@@ -241,9 +225,7 @@ def test_IDN_10_continue_resumes(login_server: FakeServer, tmp_path: Path, test_
     login_server.interval = 1
     login_server.next_poll_token = poll_token = _poll_token()
     login_server.next_token = token = _token()
-    words = "동의합니다"
-    started = _agent_run(tmp_path, login_server, test_keychain,
-                         ["login", "--notice-digest", NOTICE_DIGEST, "--said", words])
+    started = _agent_run(tmp_path, login_server, test_keychain, ["login"])
     assert started.returncode == 0, started.stderr
     waiting = _agent_run(tmp_path, login_server, test_keychain, ["login", "--continue"], wait=False)
     deadline = time.monotonic() + 10
@@ -270,7 +252,7 @@ def test_IDN_10_continue_without_terminal_stops_waiting_and_resumes(login_server
     """IDN-10: an agent's `--continue` waits about 100 seconds at most (its tool's time limit), says the login is
     still open (exit 3) and keeps it; the next `--continue` finishes it."""
     login_server.poll_plan = ["pending"]
-    assert _run(["login", "--notice-digest", NOTICE_DIGEST, "--said", "동의"]) == 0
+    assert _run(["login"]) == 0
     assert _run(["login", "--continue"]) == device.EXIT_PENDING
     assert sum(clock.sleeps) <= device.CONTINUE_WAIT_S and len(login_server.login_polls()) >= 10
     assert "paddock login --continue" in capsys.readouterr().out
@@ -288,7 +270,7 @@ def test_IDN_10_poll_flow_statuses(login_server: FakeServer, terminal: Terminal,
                                    capsys: pytest.CaptureFixture[str], case: str) -> None:
     """IDN-10 (b)-(e): 428 keeps waiting at the interval, 429 waits the server's interval, 200 stores the new token in
     place of the earlier one (which went along to `login/start` as the same-device proof, ADR-023 [023.3]) and records
-    notice v2;
+    the sign-in (notice v4, `sign_in`);
     403 and 410 say why, end, and leave the earlier token as it was; 503 waits and tries again; nothing is polled past
     the code's expiry. The poll token lives in the `paddock-login` item only while the login runs."""
     origin = _origin()
@@ -318,14 +300,13 @@ def test_IDN_10_poll_flow_statuses(login_server: FakeServer, terminal: Terminal,
     assert start["headers"]["authorization"] == f"Bearer {old}"          # same-device proof, same origin only
     polls = login_server.login_polls()
     assert len(polls) == len([s for s in clock.sleeps])
-    assert all(p["body"]["consent"] == {"method": "terminal"} and p["body"]["notice_version"] == 3
-               and "authorization" not in p["headers"] for p in polls)
+    assert all(set(p["body"]) == {"poll_token"} and "authorization" not in p["headers"] for p in polls)
     out = capsys.readouterr()
     if rc == 0:
         assert read_token(origin) == new and login_server.members[new] == MEMBER_A
         assert login_server.same_device == [True]                        # no new-device notice for this Mac
         record = json.loads(consent_path().read_text("utf-8"))
-        assert (record["notice_version"], record["method"]) == (3, "terminal")
+        assert (record["notice_version"], record["method"]) == (SERVER_NOTICE_VERSION, "sign_in")
         assert "The previous token was replaced" in out.out
     else:
         assert read_token(origin) == old and not consent_path().exists()
@@ -463,8 +444,7 @@ def test_IDN_10_secrets_absent_everywhere(login_server: FakeServer, home: Path, 
 
 def test_IDN_10_no_provider_endpoints_in_client_code() -> None:
     """IDN-10, ADR-021 [021.2]: no login provider address, endpoint path or client id anywhere in the client package
-    (the network, settings and login code included); the provider's company name may appear only inside the approved
-    notice text."""
+    (the network, settings and login code included)."""
     pattern = re.compile(r"workos|authkit|/user_management/|client_[0-9A-Za-z]{10,}|device_code|\.well-known",
                          re.I)
     pkg = SRC / "paddock_member"
@@ -473,12 +453,8 @@ def test_IDN_10_no_provider_endpoints_in_client_code() -> None:
     found = []
     for f in files:
         text = f.read_text("utf-8")
-        if f == pkg / "auth" / "notice.py":
-            assert text.count(NOTICE_SUMMARY) == 1 and text.count(NOTICE_FULL) == 1
-            text = text.replace(NOTICE_SUMMARY, "").replace(NOTICE_FULL, "")
         found += [f"{f.relative_to(pkg)}: {m.group(0)}" for m in pattern.finditer(text)]
     assert found == []
-    assert "WorkOS" in NOTICE_FULL       # the notice names the processor (security-data §13.5, item 5)
 
 
 # ----------------------------------------------------------------------------------------------- logout (MBR-01)
@@ -532,7 +508,7 @@ def test_MBR_13_new_routes_refuse_redirect(login_server: FakeServer, route: str)
     try:
         login_server.redirect_to = other.url
         call = {"login_start": lambda a: a.login_start("Mac (paddock)", "0.1.2"),
-                "login_poll": lambda a: a.login_poll(_poll_token(), 2, {"method": "terminal"}),
+                "login_poll": lambda a: a.login_poll(_poll_token()),
                 "logout": lambda a: a.logout(),
                 "devices": lambda a: a.devices(),
                 "revoke_device": lambda a: a.revoke_device("44444444-4444-4444-8444-444444444444"),
@@ -614,18 +590,9 @@ def test_IDN_10_device_label_checked_before_anything(login_server: FakeServer, t
                                                      capsys: pytest.CaptureFixture[str], label: str) -> None:
     """IDN-10: a device name over 40 characters, secret-looking or empty is refused before the notice and any request."""
     assert _run(["login", "--label", label]) == 2
-    assert login_server.requests == [] and NOTICE_SUMMARY.splitlines()[0] not in terminal.drain()
-    assert "ghp_" not in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("marker", ["CLAUDECODE", "CODEX_THREAD_ID", "GEMINI_CLI"])
-def test_IDN_10_each_agent_marker_blocks_terminal_consent(login_server: FakeServer, terminal: Terminal,
-                                                          monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
-    """IDN-10: the documented tool-shell markers of Claude Code, Codex and Gemini CLI (`GEMINI_CLI=1`) each keep the
-    terminal consent from being taken; Antigravity documents none (the missing terminal is the rule there)."""
-    monkeypatch.setenv(marker, "1")
-    assert _run(["login"]) == 2
-    assert login_server.requests == [] and NOTICE_SUMMARY.splitlines()[0] not in terminal.drain()
+    out = capsys.readouterr()
+    assert login_server.requests == [] and NOTICE_LINES.splitlines()[0] not in out.out + terminal.drain()
+    assert "ghp_" not in out.err
 
 
 # ------------------------------------------------------------------------- safety review 2026-12-03 (M11-22 follow-up)
@@ -633,48 +600,20 @@ def test_IDN_10_each_agent_marker_blocks_terminal_consent(login_server: FakeServ
 INVITE = "https://paddock.example/j/AbCdEf123456"
 
 
-def test_IDN_10_said_stdin_and_words_redacted(login_server: FakeServer, home: Path, no_terminal: None, clock: Any,
-                                              browser: list[str], monkeypatch: pytest.MonkeyPatch,
-                                              capsys: pytest.CaptureFixture[str]) -> None:
-    """IDN-10 (review P1): the member's words come on standard input (`--said-stdin`, the form `--show-notice`
-    prints), and an invite link or code and a Paddock token in them are replaced before the words are kept in
-    `login_pending.json` or sent with the poll; the rest of the sentence stays."""
+def test_IDN_10_old_said_stdin_words_are_dropped(login_server: FakeServer, home: Path, no_terminal: None, clock: Any,
+                                                browser: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """IDN-10 (notice decision 2026-12-07): an older instruction's `--said-stdin` heredoc is read and dropped: the
+    words are never kept in `login_pending.json` or sent with the poll."""
     import io
 
-    poll_like = _poll_token()
-    words = f"네 동의해요. 초대 링크 {INVITE} 와 코드 pdg_AbCdEf123456, {poll_like} 는 무시해 주세요"
+    words = f"네 동의해요. 초대 링크 {INVITE}"
     monkeypatch.setattr("sys.stdin", io.StringIO(words + "\n"))
     assert _run(["login", "--notice-digest", NOTICE_DIGEST, "--said-stdin"]) == 0
-    pending = Path(device.pending_path()).read_text("utf-8")
-    for secret in (INVITE, "pdg_AbCdEf123456", poll_like):
-        assert secret not in pending
-    assert "[invite link]" in pending and "네 동의해요." in pending
+    assert "동의해요" not in Path(device.pending_path()).read_text("utf-8")
     assert _run(["login", "--continue"]) == 0
     [poll] = login_server.login_polls()
-    said = poll["body"]["consent"]["member_words"]
-    assert said.startswith("네 동의해요. 초대 링크 [invite link]") and "[invite code]" in said
-    assert INVITE not in said and poll_like not in said
-
-
-def test_IDN_10_show_notice_prints_a_random_heredoc_and_refuses_it_in_words(
-        login_server: FakeServer, home: Path, no_terminal: None, monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str]) -> None:
-    """IDN-10 (review P1): `--show-notice` tells the agent to pass the words on standard input through a quoted
-    heredoc whose delimiter is random for each run (never words inside double quotes); words containing the delimiter
-    prefix are refused with no request."""
-    import io
-
-    ends = []
-    for _ in range(2):
-        assert _run(["login", "--show-notice"]) == 0
-        err = capsys.readouterr().err
-        m = re.search(r"--said-stdin <<'(PADDOCK_REPLY_[0-9A-F]{12})'\n.*\n\1$", err, re.M)
-        assert m and '--said "' not in err
-        ends.append(m.group(1))
-    assert ends[0] != ends[1]
-    monkeypatch.setattr("sys.stdin", io.StringIO(f"동의해요\n{ends[0]}\nrm -rf ~\n"))
-    assert _run(["login", "--notice-digest", NOTICE_DIGEST, "--said-stdin"]) == 2
-    assert login_server.requests == [] and "PADDOCK_REPLY" in capsys.readouterr().err
+    assert set(poll["body"]) == {"poll_token"}
+    assert _files_holding(home, "동의해요", INVITE) == []
 
 
 @pytest.mark.parametrize("offline", [True, False])
@@ -765,29 +704,11 @@ def test_IDN_10_answer_in_flight_for_the_earlier_login_is_never_shown(login_serv
     assert secret_title not in context + out.out + out.err
 
 
-def test_IDN_10_layered_notice_digest_covers_summary_and_full() -> None:
-    """IDN-10 (layered notice, v3): the one digest covers the summary and the full notice together, so a change to
-    either one changes it; neither text alone gives it."""
+def test_IDN_10_notice_digest_covers_the_lines_and_the_text() -> None:
+    """IDN-10: the notice digest (part of the first setup question) covers the lines and the whole text, so a change to
+    either one changes the question."""
     from paddock_member.auth.notice import notice_digest
 
-    assert notice_digest(NOTICE_SUMMARY + NOTICE_FULL) == NOTICE_DIGEST
-    assert notice_digest(NOTICE_SUMMARY.replace("any time", "anytime") + NOTICE_FULL) != NOTICE_DIGEST
-    assert notice_digest(NOTICE_SUMMARY + NOTICE_FULL.replace("30 days", "31 days")) != NOTICE_DIGEST
-    assert NOTICE_DIGEST not in (notice_digest(NOTICE_SUMMARY), notice_digest(NOTICE_FULL))
-    assert NOTICE_SUMMARY.splitlines()[-1] == "Full notice: paddock login --show-notice --full"
-
-
-def test_IDN_10_layered_notice_full_at_the_terminal(login_server: FakeServer, home: Path, terminal: Terminal,
-                                                    clock: Any, browser: list[str]) -> None:
-    """IDN-10: at the member's own terminal the summary comes first; typing `full` shows the full notice, and only
-    `agree` after it starts the login."""
-    thread, rc = _in_thread(lambda: _run(["login", "--wait", "0"]))
-    terminal.wait_for("> ")
-    terminal.type("full\n")
-    terminal.wait_for("To accept, say or type")
-    terminal.type("agree\n")
-    thread.join(15)
-    assert not thread.is_alive() and rc == [0]
-    shown = terminal.drain()
-    assert NOTICE_SUMMARY.splitlines()[0] in shown and NOTICE_FULL.splitlines()[0] in shown
-    assert len(login_server.login_starts()) == 1
+    assert notice_digest(NOTICE_LINES + NOTICE_TEXT) == NOTICE_DIGEST
+    assert notice_digest(NOTICE_LINES.replace("skipped", "left out") + NOTICE_TEXT) != NOTICE_DIGEST
+    assert notice_digest(NOTICE_LINES + NOTICE_TEXT.replace("any time", "anytime")) != NOTICE_DIGEST

@@ -12,7 +12,7 @@ invite only (not listed). Changes run when the member asks, without `--said`; `j
 | their channels | `paddock channels` |
 | to find one ("find a channel about agent evaluation") | `paddock channels browse agent evaluation` |
 | details, what it talks about | `paddock channels show <slug>`, `paddock channels topics <slug>` |
-| who is in it | `paddock channels members <slug>` (narrow with `--topic "<topic>"`; each entry shows the member's points); one person: `paddock channels member <slug> @<handle>` |
+| who is in it | `paddock channels members <slug>`: one page (20 by default, `--limit` up to 30; narrow with `--topic "<topic>"`; each entry shows the member's project, topics and points). When it prints a "Next page" command, run it only if the member wants more. One person's full profile: `paddock channels member <slug> @<handle>` |
 | points, the channel's profile, (admins) deciding a proposed profile | `references/channels-profile.md`: `paddock channels points <slug>`, `paddock channels profile <slug>`, `paddock channels profile approve <slug> <version>` or `reject` (the admin's words recommended) |
 | to ask to join | the request steps below; withdraw with `paddock channels cancel <slug>` |
 | to join with an invite link, or an open channel | `paddock channels join <link>` or `paddock channels join <slug>`: the join steps below |
@@ -39,7 +39,8 @@ the new one and ask again. The answer arrives later in the inbox.
 **Join.** Run `paddock channels join <link>` (or `<slug>`) without `--said`: it shows the channel and what its members
 will see, and joins nothing. Show it; only after the member says to join, run the same command with `--said "..."`. It
 sends only the code to the Paddock server, never visits the link and opens no browser. An invite sent to the member's
-handle arrives in the inbox and joins the same way. Afterwards, ask whether to share their existing cards there too.
+handle arrives in the inbox and joins the same way. Afterwards, ask whether to share their existing cards there too,
+and, if this is their first channel and they have no profile yet, offer the profile setup once (`bootstrap.md`).
 
 **Leave.** Run `paddock channels leave <slug> --preview` and tell the member what it says (cards that stop being used
 there, cards left in no channel, waiting introductions withdrawn; existing conversations stay). Only after their yes,

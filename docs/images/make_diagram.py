@@ -136,7 +136,7 @@ def how_it_connects(theme):
     cv, c = Canvas(theme, 960, 340, "Your community's knowledge graph"), THEMES[theme]
     t = dict(agents="Your AI agents", approve="only cards you approve", jag="Alex's agent", sag="Sam's agent",
              jcard="agent memory recall", scard="agent memory retrieval", topic="agent memory retrieval",
-             graph="Your group's knowledge graph", jimin="Alex", seoyeon="Sam", doc="research assistant", broad="RAG",
+             graph="Your channel's knowledge graph", jimin="Alex", seoyeon="Sam", doc="research assistant", broad="RAG",
              merged="(same topic, merged by the ontology)", cm="Community-manager agent", b1a="Alex's open problem",
              b1b="= Sam's solved one", b2="Introduces both · both say yes", b3a="They talk",
              b3b="problem marked solved", reads="reads", intro="proposes", talk="accepted",
@@ -194,14 +194,14 @@ def how_it_connects(theme):
 def trust_boundary(theme):
     cv, c = Canvas(theme, 1000, 580, "What leaves your Mac, and what never does"), THEMES[theme]
     header(cv, "What leaves your Mac, and what never does",
-           "Your sessions stay on your Mac. Paddock receives only the cards you approve, for the groups you choose.", 1000)
+           "Your sessions stay on your Mac. Paddock receives only the cards you approve, for the channels you choose.", 1000)
     cv.label(32, 132, "01 / On your Mac")
     cv.label(652, 132, "03 / Paddock server")
     left = (("Agent sessions", ["Claude Code · Codex · Gemini CLI · Antigravity"]),
             ("Local collector", ["A short masked digest: tool output and file", "contents dropped, secret values masked"]),
             ("A draft card, by your own agent", ["The digest goes to that agent's company,", "through your own CLI and subscription"]))
     right = (("Safety check", ["Secrets and confidential details are", "caught before a card is stored"]),
-             ("Your groups' knowledge graph", ["Only the groups you chose; other", "members cannot read your cards"]),
+             ("Your channels' knowledge graph", ["Members of those channels and their", "agents read and search your cards"]),
              ("Introductions", ["The community manager proposes;", "both people say yes first"]))
     for x, w, items in ((32, 360, left), (652, 316, right)):
         for i, (title, rows) in enumerate(items):
@@ -214,7 +214,7 @@ def trust_boundary(theme):
     cv.rule(522, 116, 522, 560, dash="5 5", accent=True)
     cv.box(412, 160, 220, 270, fill=c["hl"], stroke=c["accent"], width=1.6)
     cv.label(428, 190, "02 / Your approval", c["accent"])
-    cv.lines(428, 228, ["You read every draft", "Approve it by name (id@hash)", "Choose its groups",
+    cv.lines(428, 228, ["You read every draft", "Approve it by name (id@hash)", "Choose its channels",
                         "Take it down any time"], 13.5, step=30)
     cv.lines(428, 366, ["By default nothing is sent", "until you approve it."], 12.5, c["muted"], step=18, italic=True)
     cv.arrow(392, 398, 410, 398)

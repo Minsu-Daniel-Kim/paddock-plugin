@@ -10,8 +10,8 @@ __all__ = ["CARD_TYPES", "CARD_TYPE_LABELS", "CHANNEL_SHARING_LABELS", "INVITE_S
            "REQUEST_VISIBLE", "REQUEST_VISIBLE_SUMMARY", "ROLE_LABELS", "card_type_label", "not_typed", "outbox_header",
            "type_to_confirm"]
 
-LOGIN_NEEDED = ("Not logged in to Paddock. Agent: run `paddock setup --plan` (first install) or "
-                "`paddock login --show-notice`, show its output unchanged, and continue with the member's own words.")
+LOGIN_NEEDED = ("Not logged in to Paddock. Agent: run `paddock setup --plan` (first install) and show its output "
+                "unchanged, or run `paddock login` and tell the member to sign in in the browser.")
 """What every command says when there is no login (review F3)."""
 
 NEED_CONFIRMATION = ("Nothing was sent. This changes something on Paddock, so it needs the member's own words: run it "

@@ -21,7 +21,7 @@ import pytest
 from paddock_member import api
 from paddock_member.auth import keychain, login, read_token, register
 from paddock_member.auth.consent import consent_path
-from paddock_member.auth.notice import NOTICE_FULL, NOTICE_SUMMARY, NOTICE_VERSION
+from paddock_member.auth.notice import NOTICE_TEXT, NOTICE_VERSION
 
 ORIGIN = "https://api.paddock.test"  # the conftest's origin (conftest modules are not importable)
 ROOT = Path(__file__).resolve().parents[4]
@@ -34,19 +34,19 @@ def _sentinel() -> str:
 
 
 def test_MBR_09_notice_is_the_approved_block() -> None:
-    """MBR-09, security-data §13.5: the notice shown at login is the approved v3 summary and full blocks verbatim."""
+    """MBR-09, security-data §13.5: the notice is the approved v4 block verbatim (notice decision 2026-12-07)."""
     spec_path = ROOT / "docs" / "specs" / "security-data.md"
     if not spec_path.exists():  # the public plugin repository ships without the server specs
         pytest.skip("security-data.md is only in the Paddock monorepo")
     spec = spec_path.read_text("utf-8")
     section = spec[spec.index("### 13.5"):]
     blocks = re.findall(r"```\n(.*?)```", section, re.S)
-    assert blocks[:2] == [NOTICE_SUMMARY, NOTICE_FULL]
-    assert NOTICE_VERSION == 3
+    assert blocks[0] == NOTICE_TEXT
+    assert NOTICE_VERSION == 4 and "agree" not in NOTICE_TEXT
 
 
-LOGIN_OPTIONS = {"-h", "--help", "--continue", "--show-notice", "--full", "--notice-digest", "--said", "--said-stdin", "--session",
-                 "--label", "--wait"}
+LOGIN_OPTIONS = {"-h", "--help", "--continue", "--show-notice", "--session", "--label", "--wait"}
+OLD_CONSENT_OPTIONS = {"--full", "--notice-digest", "--said", "--said-stdin"}  # v0.2.3: accepted, ignored, not shown
 OLD_OPTIONS = ("--token-stdin", "--paste-token")
 
 
@@ -58,21 +58,21 @@ def _login_parser() -> argparse.ArgumentParser:
 
 
 def test_IDN_10_login_help_shows_only_the_server_login(capsys: pytest.CaptureFixture[str]) -> None:
-    """IDN-10 (ADR-023 [023.2]): `paddock login -h` and the parser offer only the server login: the consent options
-    (`--show-notice`, `--notice-digest`, `--said`), `--continue` and its helpers. No option takes a token, and no word
-    of an operator-issued token or of the removed options is left in the help."""
+    """IDN-10 (ADR-023 [023.2], notice decision 2026-12-07): `paddock login -h` and the parser offer only the server
+    login: `--show-notice`, `--continue` and its helpers. The v0.2.3 agreement options are hidden (accepted, ignored).
+    No option takes a token, and no word of an operator-issued token or of the removed options is left in the help."""
     parser = _login_parser()
     shown = {o for a in parser._actions if a.help != argparse.SUPPRESS for o in a.option_strings}
     assert shown == LOGIN_OPTIONS
     hidden = {o for a in parser._actions if a.help == argparse.SUPPRESS for o in a.option_strings}
-    assert hidden == {"--token"}                       # only the catch that refuses a token argument (MBR-09)
+    assert hidden == {"--token"} | OLD_CONSENT_OPTIONS  # the token catch (MBR-09) and the ignored v0.2.3 options
     from paddock_member import cli
 
     with pytest.raises(SystemExit) as e:
         cli.main(["login", "-h"])
     assert e.value.code == 0
     text = capsys.readouterr().out
-    assert all(o in text for o in ("--show-notice", "--notice-digest", "--said", "--continue"))
+    assert all(o in text for o in ("--show-notice", "--continue")) and "--said" not in text
     assert not any(w in text.lower() for w in (*OLD_OPTIONS, "token-stdin", "paste", "운영자", "operator", "이행"))
     assert not hasattr(login, "login") and not hasattr(login, "OPERATOR_TOKEN_CONSENT_NOTE")
 
@@ -131,15 +131,12 @@ def test_MBR_09_logout_removes_item(login_server: Any, capsys: pytest.CaptureFix
     assert "the server revoked this Mac's token" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("argv", [["login"], ["login", "--continue"]])
-def test_MBR_09_server_login_without_terminal_stores_nothing(login_server: Any, home: Path, no_terminal: None,
-                                                             capsys: pytest.CaptureFixture[str],
-                                                             argv: list[str]) -> None:
-    """MBR-09: `paddock login` with no terminal and no member's words, or `--continue` with nothing started, stores
-    nothing (no Keychain item, no consent.json) and sends nothing."""
+def test_MBR_09_continue_without_a_login_stores_nothing(login_server: Any, home: Path, no_terminal: None,
+                                                        capsys: pytest.CaptureFixture[str]) -> None:
+    """MBR-09: `--continue` with nothing started stores nothing (no Keychain item, no consent.json) and sends nothing."""
     parser = argparse.ArgumentParser(prog="paddock")
     register(parser.add_subparsers())
-    args = parser.parse_args(argv)
+    args = parser.parse_args(["login", "--continue"])
     assert args.func(args) in (1, 2)
     assert login_server.requests == []
     assert read_token(api.api_origin()) is None and keychain.read_poll_token(api.api_origin()) is None

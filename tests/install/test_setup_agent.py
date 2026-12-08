@@ -313,12 +313,12 @@ def first_question(capsys, *folders) -> dict:
 
 
 def test_MBR_13_one_yes_question_reads_nothing(home, capsys, monkeypatch, opened):
-    """MBR-13 (M11-20 scope 8, member-agent §14.1): before the data notice is accepted, `--plan`, a bare setup in an
+    """MBR-13 (M11-20 scope 8, member-agent §14.1): before the first sign-in, `--plan`, a bare setup in an
     agent shell and a reply for another question read no agent settings, folder policy, git config or session file
-    (the files opened are recorded), run no program and change nothing. The one question carries the notice summary
+    (the files opened are recorded), run no program and change nothing. The one question carries the notice lines
     unchanged, what setup will do, the folder line and one digest over both."""
     def forbidden(*a, **k):
-        raise AssertionError("read before the notice consent")
+        raise AssertionError("read before the first sign-in")
     monkeypatch.setattr(setup_hooks, "plan", forbidden)
     monkeypatch.setattr(setup_hooks, "foreign_stop", forbidden)
     monkeypatch.setattr(policy, "_entries", forbidden)
@@ -329,14 +329,14 @@ def test_MBR_13_one_yes_question_reads_nothing(home, capsys, monkeypatch, opened
     opened.start()
     doc = first_question(capsys, home.work)
     assert doc["logged_in"] is False and doc["first_install"] is True and "changes" not in doc and "diff" not in doc
-    assert doc["notice_summary"] == home.auth.notice_summary() and doc["notice_digest"] == home.auth.notice_digest()
+    assert doc["notice"] == home.auth.notice_lines() and doc["notice_digest"] == home.auth.notice_digest()
     assert doc["folder_question"] == commands.AGENT_FOLDER_QUESTION and doc["outline"]["off_folders"] == [home.work]
     kinds = {f["kind"]: f["hooks"] for f in doc["outline"]["files"]}
     assert kinds["codex"] == ["Stop", "SessionStart", "UserPromptSubmit"] and kinds["antigravity"]
     assert re.fullmatch(r"[0-9a-f]{16}", doc["plan_digest"]) and REPLY_HEREDOC.search(doc["apply"])
     assert cli.main(["setup", "--plan"]) == 0
     text = capsys.readouterr().out
-    assert text.startswith(home.auth.notice_summary())                               # the summary first, unchanged
+    assert text.startswith(home.auth.notice_lines())                                 # the notice lines first, unchanged
     for line in ("What setup will do on this Mac", "Codex: add hooks Stop, SessionStart, UserPromptSubmit",
                  "Sign you in", "No permission rule or auto-allow entry", commands.AGENT_FOLDER_QUESTION,
                  commands.FIRST_AGENT_LINE):
@@ -357,13 +357,13 @@ REPLY_HEREDOC = re.compile(r"--said-stdin <<'(PADDOCK_REPLY_[0-9A-F]{12})'\n\(th
 
 
 def test_MBR_13_one_yes_logs_in_and_installs(home, capsys, monkeypatch):
-    """MBR-13: one reply to the one question records the consent, signs in with the same words and applies the plan;
+    """MBR-13: one reply to the one question records the setup reply, starts the browser sign-in and applies the plan;
     nothing is asked again when the real plan does nothing beyond what was shown."""
     logged_out(home)
     doc = first_question(capsys, home.work)
     assert apply_with_reply(monkeypatch, doc["plan_digest"], WORDS, home.work) == 0
     out = capsys.readouterr().out
-    assert home.auth.login_words == [WORDS] and home.auth.logins == 1
+    assert home.auth.login_starts == 1 and home.auth.logins == 1                    # the browser sign-in, no words
     assert setup_hooks.plan(home.bin, off_folders=[home.work])["changes"] == []      # installed, folder off
     r = records()[-1]
     assert r["result"] == "applied" and r["first_digest"] == doc["plan_digest"] and r["member_words"] == WORDS
@@ -636,13 +636,14 @@ def test_GRP_23_setup_keeps_one_backup_per_file_per_run(home, capsys, monkeypatc
 
 
 @pytest.mark.parametrize("profile,groups,expected", [
-    ({"handle": None}, [], ["NEXT_HANDLE", "NEXT_CHANNEL"]),
-    ({"handle": "avery-sample"}, [], ["NEXT_CHANNEL"]),
-    ({"handle": "avery-sample"}, [{"slug": "builders"}], []),
+    ({"handle": None}, [], ["NEXT_HANDLE", "NEXT_CHANNEL", "NEXT_PROFILE"]),
+    ({"handle": "avery-sample"}, [], ["NEXT_CHANNEL", "NEXT_PROFILE"]),
+    ({"handle": "avery-sample"}, [{"slug": "builders"}], ["NEXT_PROFILE"]),   # no profile shared from this Mac yet
 ])
 def test_GRP_23_setup_ends_with_handle_and_group_next_steps(home, monkeypatch, profile, groups, expected):
     """GRP-23 (coherence review F2): after setup the agent is told what is still missing: a handle (group commands need
-    one) and a group (in no group, approved cards stay "only me" and no introductions happen); nothing when both exist."""
+    one) and a group (in no group, approved cards stay "only me" and no introductions happen), and the profile setup
+    until a profile was shared from this Mac (CG-25)."""
     from paddock_member import api
     monkeypatch.setattr(api.Api, "profile", lambda self, source_agent="manual": {"data": profile})
     monkeypatch.setattr(api.Api, "groups_mine", lambda self, source_agent="manual": {"data": {"groups": groups}})

@@ -4,9 +4,9 @@ Every way to install ends in the same plan (`setup_hooks.plan`: member settings,
 through the official `claude plugin marketplace add` / `claude plugin install` for each Claude config dir, Codex,
 Gemini CLI and Antigravity hooks), applied with backups and followed by `paddock doctor`:
 
-- **First install, by the member's agent: one question, one yes.** Before the data notice is
-  accepted nothing is read: no agent settings, no folder policy, no git config, no session.
-  1. `paddock setup --plan [--off-folder <path> ...] [--format json]` prints the data notice summary, the setup
+- **First install, by the member's agent: one question, one yes.** Before the first sign-in nothing is read: no agent
+  settings, no folder policy, no git config, no session.
+  1. `paddock setup --plan [--off-folder <path> ...] [--format json]` prints the data notice lines, the setup
      outline (`_outline`: only what is known without reading a file: the agents found, the files it will change and
      the hooks it adds to each, the commands and the programs that run them, the release, the `paddock` the hooks run,
      the folders that stay off, the records it writes, the browser sign-in), a line asking for folders to keep out,
@@ -14,8 +14,8 @@ Gemini CLI and Antigravity hooks), applied with backups and followed by `paddock
   2. After the member's yes: `paddock setup --plan-digest <d> [--off-folder <path> ...] --said-stdin` with the reply on
      standard input. The outline is computed again and must have that digest (folders given now that the question did
      not show are left out of the digest: they only narrow what is read; they are recorded and shown). The reply goes
-     to `~/.paddock/setup_pending.json` and the consent record, and the login starts with the same words (`auth.
-     login_with_words`: the notice consent `member_words`, then the browser sign-in), waiting about 100 seconds.
+     to `~/.paddock/setup_pending.json` and the setup record, and the browser sign-in starts (`auth.start_login`;
+     completing it is the member's OK to the data notice), waiting about 100 seconds.
   3. `paddock setup --continue` keeps waiting. Once logged in, under the setup lock the real plan is computed; when it
      does nothing beyond the outline shown (lines already in place may be missing) it is applied without asking
      again; otherwise nothing is applied and only the differing lines are shown, with the logged-in apply command.
@@ -77,7 +77,7 @@ so the member's reply cannot end the heredoc early by chance; a reply containing
 REPLY_PLACEHOLDER = "(the member's reply, verbatim)"
 CONTINUE = "paddock setup --continue"
 LOGIN_FIRST = ("Not logged in to Paddock and nothing was read or changed. Agent: run `paddock setup --plan`, show its "
-               "output to the member unchanged and ask once; it covers the data notice and the setup.")
+               "output to the member unchanged and ask once; it covers the setup and the sign-in.")
 AGENT_PATH = ("Agent: show the plan to the member unchanged; after their yes, run the apply command at its end with "
               "their reply in place of the bracketed line (on standard input). Nothing is applied without it.")
 # Markers of a template rather than a reply (compared case-insensitively).
@@ -94,7 +94,7 @@ def register(sub) -> None:
     s = sub.add_parser("setup", help="install the hooks for the four agents (shows every change first)")
     s.add_argument("--plan", action="store_true",
                    help="show what setup will do and its plan_digest; changes nothing (before the first login: the "
-                        "data notice summary and the setup outline as one question)")
+                        "data notice lines and the setup outline as one question)")
     s.add_argument("--format", choices=("text", "json"), default="text", help="output of --plan")
     s.add_argument("--said", help="the member's own reply agreeing to the plan shown (when their agent applies it)")
     s.add_argument("--said-stdin", action="store_true",
@@ -155,7 +155,7 @@ def _logged_in() -> bool:
 
 
 def _login() -> int:
-    """`paddock login` through the auth subpackage's own command: the notice and consent at the terminal."""
+    """`paddock login` through the auth subpackage's own command: the notice lines, then the browser sign-in."""
     mod = member_config.auth()
     ap = argparse.ArgumentParser(prog="paddock")
     sub = ap.add_subparsers(dest="cmd")
@@ -408,7 +408,7 @@ class SetupStopped(Exception):
 def preflight() -> str | None:
     """Why setup must stop before planning or applying (another `paddock` plugin or a marketplace named like ours from
     another source in a Claude config dir; a collector ledger this build does not read), or None. Reads only; called
-    only after the notice consent and the login, and again under the setup lock right before applying."""
+    only after the sign-in, and again under the setup lock right before applying."""
     from ..collector import ledger
     return setup_hooks.foreign_stop() or ledger.check_format()
 
@@ -437,8 +437,8 @@ def _show_plan(args, b: str, header: str | None = None) -> int:
 
 # --------------------------------------------------------------------------- first install: one question
 
-FIRST_AGENT_LINE = ("Agent: show everything above to the member unchanged (the full data notice, if they ask: "
-                    "`paddock login --show-notice --full`) and ask once whether to go ahead. After their yes, run this "
+FIRST_AGENT_LINE = ("Agent: show everything above to the member unchanged (the whole data notice, if they ask: "
+                    "`paddock login --show-notice`) and ask once whether to go ahead. After their yes, run this "
                     "with their reply in place of the bracketed line, adding --off-folder <path> for each folder they "
                     "named:")
 
@@ -456,7 +456,7 @@ def _off_paths(folders: list[str] | None) -> list[str]:
 def _outline(b: str, off: list[str]) -> dict:
     """What setup will do, from what is known without reading any file: which agent config folders and settings
     files exist (not their content), the programs on PATH, this package's release, the `paddock` the hooks run, the
-    folders the member named. Used before the notice is accepted."""
+    folders the member named. Used before the first sign-in."""
     notes: list[str] = []
     files: list[dict] = []
     if not member_config.exists():
@@ -476,7 +476,7 @@ def _outline(b: str, off: list[str]) -> dict:
 
 
 def first_digest(outline: dict, notice_digest: str) -> str:
-    """The one digest of the first-install question: the data notice (summary and full, through its own digest) and
+    """The one digest of the first-install question: the data notice (lines and full text, through its own digest) and
     the whole setup outline."""
     doc = {"notice_digest": notice_digest, "outline": outline}
     return hashlib.sha256(json.dumps(doc, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
@@ -511,8 +511,7 @@ def _outline_lines(o: dict) -> list[str]:
                + (", ".join(o["off_folders"]) or "none yet") + ".")
     out.append(f"- The hooks run {o['bin']}. Every changed file is backed up first; if a step fails, everything is "
                "restored.")
-    out.append(f"- Record your reply in {setup_consent_path()}; the Paddock server records that you accepted the data "
-               "notice, with your words.")
+    out.append(f"- Record your reply in {setup_consent_path()} (on this Mac only).")
     out.append("- No permission rule or auto-allow entry is added to any agent.")
     out.append("Commands it runs:")
     out.extend("  - " + _command_line(c) for c in o["commands"])
@@ -525,7 +524,7 @@ def _outline_lines(o: dict) -> list[str]:
 
 
 def _first_question(args, b: str) -> int:
-    """Before the login: the one question (notice summary + setup outline + folder line + one digest). Reads nothing."""
+    """Before the login: the one question (notice lines + setup outline + folder line + one digest). Reads nothing."""
     auth = member_config.auth()
     off = _off_paths(args.off_folder)
     outline = _outline(b, off)
@@ -533,12 +532,12 @@ def _first_question(args, b: str) -> int:
     digest = first_digest(outline, nd)
     apply = _apply_text(digest, off)
     if getattr(args, "format", "text") == "json":
-        doc = {"schema": 1, "logged_in": False, "first_install": True, "notice_summary": auth.notice_summary(),
-               "notice_full": "paddock login --show-notice --full", "notice_digest": nd, "outline": outline,
+        doc = {"schema": 1, "logged_in": False, "first_install": True, "notice": auth.notice_lines(),
+               "notice_full": "paddock login --show-notice", "notice_digest": nd, "outline": outline,
                "folder_question": AGENT_FOLDER_QUESTION, "plan_digest": digest, "apply": apply, "apply_reply": "stdin"}
         print(setup_hooks.mask(json.dumps(doc, ensure_ascii=False, indent=2)))
         return 0
-    text = "\n".join([auth.notice_summary().rstrip("\n"), "", *_outline_lines(outline), "",
+    text = "\n".join([auth.notice_lines().rstrip("\n"), "", *_outline_lines(outline), "",
                       AGENT_FOLDER_QUESTION, "", f"plan_digest: {digest}", FIRST_AGENT_LINE, apply])
     _p(setup_hooks.mask(text))
     return 0
@@ -593,7 +592,7 @@ def _first_yes(args, b: str) -> int:
                     "off_folders_digest": folders_digest(shown_off + extra), "extra_off_folders": len(extra),
                     "session_ref": pending["session_ref"], "source_agent": pending["source_agent"],
                     "result": "waiting_login"})
-    rc = auth.login_with_words(words, args, again=CONTINUE, wait=LOGIN_WAIT_S)
+    rc = auth.start_login(args, again=CONTINUE, wait=LOGIN_WAIT_S)
     return _after_login(rc, pending, b, args)
 
 
@@ -801,7 +800,13 @@ NEXT_CHANNEL = ("- Join a channel: until then an approved card reaches nobody an
 NEXT_HANDLE_TERMINAL = "- Pick a handle: `paddock profile set --handle <handle>`. Channel commands need one."
 NEXT_CHANNEL_TERMINAL = ("- Join a channel: until then an approved card reaches nobody. With an invite link: "
                          "`paddock channels join <link>`, or find one with `paddock channels browse <topic>`.")
-NEXT_STEPS_TEXTS = (NEXT_HANDLE, NEXT_CHANNEL, NEXT_HANDLE_TERMINAL, NEXT_CHANNEL_TERMINAL)
+NEXT_PROFILE = ("- Offer the profile setup once (about 30 seconds): `paddock bootstrap scan` looks at recent projects on "
+                "this Mac only, then a few short questions and one profile draft the member reads in full; it is "
+                "shared only with `paddock outbox approve <id>@<hash8> --channels <slugs> --said \"<the member's "
+                "words>\"` (the skill's bootstrap reference).")
+NEXT_PROFILE_TERMINAL = "- Set up your profile with your agent: say \"set up my Paddock profile\"."
+NEXT_STEPS_TEXTS = (NEXT_HANDLE, NEXT_CHANNEL, NEXT_HANDLE_TERMINAL, NEXT_CHANNEL_TERMINAL, NEXT_PROFILE,
+                    NEXT_PROFILE_TERMINAL)
 
 
 def next_steps(source_agent: str = "manual", agent: bool = True) -> list[str]:
@@ -819,7 +824,16 @@ def next_steps(source_agent: str = "manual", agent: bool = True) -> list[str]:
         pass
     handle, channel = (NEXT_HANDLE, NEXT_CHANNEL) if agent else (NEXT_HANDLE_TERMINAL, NEXT_CHANNEL_TERMINAL)
     lines = ([handle] if need_handle else []) + ([channel] if need_channel else [])
+    if not _profile_shared():
+        lines.append(NEXT_PROFILE if agent else NEXT_PROFILE_TERMINAL)
     return ["Next steps:", *lines] if lines else []
+
+
+def _profile_shared() -> bool:
+    """A profile (bootstrap) draft from this Mac was approved or sent (the local outbox only)."""
+    from ..outbox import store
+    return any((d.get("contribute_context") or {}).get("kind") == "bootstrap"
+               and d.get("state") in ("approved", "sending", "sent") for d in store.all_drafts())
 
 
 FIRST_DRAFT = ("Paddock is drafting a first card from this session now, in the background (about a minute). Then run "
@@ -905,7 +919,7 @@ def cmd_setup(args) -> int:
         return _continue(args, b)
     logged_in = _logged_in()
     if not logged_in and (args.plan or words_given or agent_shell):
-        # The first install: nothing but paths and programs is looked at before the notice is accepted.
+        # The first install: nothing but paths and programs is looked at before the first sign-in.
         if words_given:
             if not args.plan_digest:
                 _p("paddock setup: the reply needs the --plan-digest of the question shown to the member." + NOTHING)
@@ -921,12 +935,12 @@ def cmd_setup(args) -> int:
         return _show_plan(args, b, header="paddock setup: in an agent shell this only shows the plan; nothing was "
                                           "applied. " + AGENT_PATH)
     if not logged_in:
-        _p("1/3 Data notice and sign-in")
+        _p("1/3 Sign in")
         rc = _login()
         if rc != 0 or not _logged_in():
             _p("Not logged in, so setup stopped (nothing changed). Run `paddock setup` again at your terminal.")
             return rc or 2
-    stop = preflight()                       # read only after the notice consent and the login
+    stop = preflight()                       # read only after the sign-in
     if stop:
         return _show_stop(args, stop)
     off = args.off_folder

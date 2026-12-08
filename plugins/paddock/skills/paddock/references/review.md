@@ -13,7 +13,8 @@
 3. Do not: approve without the member's words; add a number or a channel their words do not name; turn "the first
    one" into a number yourself (ask them to say the number). If the command says the words and the selection differ,
    or that the drafts changed since they saw them, show the new list and ask again; nothing was approved.
-4. Channels set to ask each time are listed separately; ask about them. One draft for other channels also works by
+4. A "profile (setup)" draft is never in the batch: it needs the channels and the member's words on its own
+   (`references/bootstrap.md`). Channels set to ask each time are listed separately; ask about them. One draft for other channels also works by
    reference: `paddock outbox show <id> --channels alpha` prints its reference, and after the member's yes,
    `paddock outbox approve <id>@<hash8> --channels alpha --said "<their words>"`. If the channels could not be checked,
    no reference or batch is shown and nothing can be approved now: say so and list again later.

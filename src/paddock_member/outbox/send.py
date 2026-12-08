@@ -22,7 +22,12 @@ every draft approved with that token. `403` drops the draft with the server's re
 request reached the server keeps the draft approved with backoff; an unknown result keeps it `sending`, and only the
 same token may resend it, with the same key.
 
-Nothing is sent before the member accepted this build's notice (`config.consent_ok`).
+A profile draft (`kind: "bootstrap"`, `paddock bootstrap queue`) is never sent on an automatic approval, even when
+"ask before sharing" is off: approving it needs named channels (`--channels`) and the member's own words (`--said`), and
+right before its request `send_due` checks the approval again (`by: "member"`, the member's words, a list of channel
+IDs); otherwise it is quarantined (`bootstrap_needs_member`) and not sent.
+
+Nothing is sent before the member's first sign-in on this Mac (`config.consent_ok`).
 """
 from __future__ import annotations
 
@@ -73,6 +78,18 @@ def _quarantine_token(token_fp: str, now: float) -> int:
             n += 1
     _note_auth("unauthenticated", token_fp, now)
     return n
+
+
+def is_bootstrap(payload: object) -> bool:
+    return isinstance(payload, dict) and payload.get("kind") == "bootstrap"
+
+
+def member_approved(approval: dict) -> bool:
+    """A bootstrap draft's approval: by the member, with their words and named channels (a list, possibly empty)."""
+    words = approval.get("member_words")
+    audience = approval.get("audience_group_ids")
+    return (approval.get("by") == "member" and isinstance(words, str) and bool(words.strip())
+            and isinstance(audience, list))
 
 
 def category_on(me: dict, category: str | None) -> bool:
@@ -132,6 +149,10 @@ def send_due(api: Api | None = None, only: set[str] | None = None, now: float | 
                 d.update(state="blocked", reason="secret:" + ",".join(hits))
                 store.save(d)
                 stats["blocked"] += 1
+                continue
+            if is_bootstrap(payload) and not member_approved(approval):  # a profile: only the member's named yes
+                _quarantine(d, "maybe_sent" if d["state"] == "sending" else "bootstrap_needs_member")
+                stats["quarantined"] += 1
                 continue
             if audience is None and approval.get("by") != "auto":     # the member's approval names no groups
                 _quarantine(d, "maybe_sent" if d["state"] == "sending" else "approval_without_audience")
@@ -241,7 +262,8 @@ def approve(refs: list[str], api: Api | None = None, now: float | None = None,
     `groups`: the slugs of `--groups` (the audience the member chose; `[]` is no group). Without it a reference must
     be the one for the member's `auto` groups, resolved now (as `paddock outbox list` showed them); a reference for
     the content alone approves nothing. outcome: approved | bad_ref | not_found | hash_mismatch | not_approvable |
-    blocked | project_off | login_required | server_unreachable | bad_response | unknown_group | no_group_ids.
+    blocked | project_off | login_required | server_unreachable | bad_response | unknown_group | no_group_ids |
+    bootstrap_needs_channels | bootstrap_needs_words (a profile draft needs named channels and the member's words).
 
     `extra`: more fields of the approval record (the member's words of a numbered batch, `outbox/batch.py`); each
     approval also keeps the `<id>@<hash8>` it approved (`ref`)."""
@@ -268,6 +290,13 @@ def approve(refs: list[str], api: Api | None = None, now: float | None = None,
                     (d.get("state") == "dropped" and d.get("reason") != "member"):
                 results.append((r, "not_approvable"))
                 continue
+            if is_bootstrap(d.get("contribute_context")):
+                if groups is None:
+                    results.append((r, "bootstrap_needs_channels"))
+                    continue
+                if not (isinstance((extra or {}).get("member_words"), str) and extra["member_words"].strip()):
+                    results.append((r, "bootstrap_needs_words"))
+                    continue
             picked, why = _audience_for(d, parsed[1], groups, audiences)
             if why is not None:
                 results.append((r, why))

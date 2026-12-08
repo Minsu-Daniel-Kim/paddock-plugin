@@ -72,6 +72,7 @@ _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 WORDS_MAX = 500          # member_words: the member's own words from the conversation (server contract 1-500)
 SESSION_REF_MAX = 200
 MESSAGE_MAX = 2000       # a message between connected members (server contract 1-2000)
+MEMBERS_PAGE_MAX = 30    # `channels members --limit` (server: 1-30, default 20)
 LABEL_MAX = 64           # login client_label (server contract 1-64)
 SLUG = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$")       # group slug and member handle: 3-30 characters
 INVITE_CODE = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
@@ -310,11 +311,12 @@ class Api:
         body = {"client_label": client_label[:LABEL_MAX], "client_version": client_version[:64]}
         return self._request("POST", "/v1/auth/login/start", body, source_agent, auth="optional")
 
-    def login_poll(self, poll_token: str, notice_version: int, consent: dict, source_agent: str = "manual") -> dict:
-        """`POST /v1/auth/login/poll` {poll_token, notice_version, consent} -> {token, member, needs_handle,
-        handle_suggestion?}; 428 / 429 / 403 / 409 / 410 / 503 as `ApiError` (`message_code`, `interval`). No
-        `Authorization`. The answer holds the new token once: the caller puts it in the Keychain and nowhere else."""
-        body = {"poll_token": poll_token, "notice_version": notice_version, "consent": consent}
+    def login_poll(self, poll_token: str, source_agent: str = "manual") -> dict:
+        """`POST /v1/auth/login/poll` {poll_token} -> {token, member, needs_handle, handle_suggestion?}; 428 / 429 /
+        403 / 410 / 503 as `ApiError` (`message_code`, `interval`). No `Authorization`. Completing the sign-in in the
+        browser is the member's OK to the data notice, so no consent goes along. The answer holds the new token once:
+        the caller puts it in the Keychain and nowhere else."""
+        body = {"poll_token": poll_token}
         return self._request("POST", "/v1/auth/login/poll", body, source_agent, auth="none")
 
     def logout(self, source_agent: str = "manual") -> dict:
@@ -400,8 +402,20 @@ class Api:
     def group_topics(self, slug: str, tree: bool = False, source_agent: str = "manual") -> dict:
         return self.group(slug, "topics", source_agent, "tree=true" if tree else "")
 
-    def group_members(self, slug: str, topic: str | None = None, source_agent: str = "manual") -> dict:
-        return self.group(slug, "members", source_agent, ("topic=" + quote(topic[:100], safe="")) if topic else "")
+    def group_members(self, slug: str, topic: str | None = None, source_agent: str = "manual",
+                      cursor: str | None = None, limit: int | None = None) -> dict:
+        """`GET /v1/groups/{slug}/members?topic=&cursor=&limit=`: one page of the channel's member directory
+        (`data.next_cursor` names the next page, `None` on the last). The cursor is `<role rank>.<handle>`."""
+        query = []
+        if topic:
+            query.append("topic=" + quote(topic[:100], safe=""))
+        if cursor:
+            if not re.fullmatch(r"[0-2]\.[a-z0-9][a-z0-9-]{0,62}", cursor):
+                raise ApiError("invalid", reason="cursor")
+            query.append("cursor=" + quote(cursor, safe=""))
+        if limit is not None:
+            query.append(f"limit={max(1, min(int(limit), MEMBERS_PAGE_MAX))}")
+        return self.group(slug, "members", source_agent, "&".join(query))
 
     def group_member(self, slug: str, handle: str, source_agent: str = "manual") -> dict:
         return self.group(slug, f"members/{handle}", source_agent)

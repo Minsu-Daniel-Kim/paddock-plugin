@@ -37,8 +37,26 @@ def _real(p: str) -> str:
 
 
 def inside(path: str, root: str) -> bool:
+    """`path` is `root` or below it: by path components after `realpath`, else by filesystem identity, so another
+    spelling of the same folder (another capitalisation on a case-insensitive volume) is inside too."""
     a, b = _real(path).rstrip(os.sep) or os.sep, _real(root).rstrip(os.sep) or os.sep
-    return a == b or b == os.sep or a.startswith(b + os.sep)
+    if a == b or b == os.sep or a.startswith(b + os.sep):
+        return True
+    try:
+        r = os.lstat(b)                 # both sides are real paths: lstat is the folder itself
+    except OSError:
+        return False
+    chain = [a]
+    while os.path.dirname(chain[-1]) != chain[-1]:
+        chain.append(os.path.dirname(chain[-1]))
+    for d in reversed(chain):           # from the top down; stops where the path no longer exists
+        try:
+            st = os.lstat(d)
+        except OSError:
+            return False
+        if (st.st_dev, st.st_ino) == (r.st_dev, r.st_ino):
+            return True
+    return False
 
 
 def _entries() -> list[dict]:
@@ -169,21 +187,35 @@ def normalize_origin(url: str) -> str:
     return u
 
 
-def _git_config(d: str) -> str | None:
-    """<d>/.git/config, or for a worktree (.git is a file "gitdir: <repo>/.git/worktrees/<name>") the main
-    repository's config, so every worktree of one repository gets the same project_key."""
+def _git_meta(d: str) -> tuple[str | None, bool]:
+    """(config path, git metadata is off). Every step (the `.git` entry, a worktree's gitdir, its common directory and
+    the config) is decided by the folder policy before it is opened or stat-ed: a `.git` link or a linked worktree
+    pointing from an on folder into a switched-off checkout is never followed. (For a folder that is itself off, the
+    callers decide; its key stays the one it had when it was on.)"""
     g = os.path.join(d, ".git")
+    if not os.path.lexists(g):
+        return None, False
+    gate = decide(d) == "on"
+    def off(p: str) -> bool:
+        return gate and decide(p) != "on"
+    if off(g):
+        return None, True
     if os.path.isdir(g):
-        return os.path.join(g, "config") if os.path.isfile(os.path.join(g, "config")) else None
+        cfg = os.path.join(g, "config")
+        if off(cfg):
+            return None, True
+        return (cfg if os.path.isfile(cfg) else None), False
     if os.path.isfile(g):
         try:
             with open(g, encoding="utf-8", errors="replace") as f:
                 line = f.read(4096).strip()
         except OSError:
-            return None
+            return None, False
         if line.startswith("gitdir:"):
             gd = line[7:].strip()
             gd = gd if os.path.isabs(gd) else os.path.normpath(os.path.join(d, gd))
+            if off(gd):
+                return None, True
             common = gd
             try:
                 with open(os.path.join(gd, "commondir"), encoding="utf-8") as f:
@@ -192,8 +224,17 @@ def _git_config(d: str) -> str | None:
             except OSError:
                 pass
             cfg = os.path.join(common, "config")
-            return cfg if os.path.isfile(cfg) else None
-    return None
+            if off(cfg):
+                return None, True
+            return (cfg if os.path.isfile(cfg) else None), False
+    return None, False
+
+
+def _git_config(d: str) -> str | None:
+    """<d>/.git/config, or for a worktree (.git is a file "gitdir: <repo>/.git/worktrees/<name>") the main
+    repository's config, so every worktree of one repository gets the same project_key. None when it is in an off
+    folder (nothing there is opened)."""
+    return _git_meta(d)[0]
 
 
 def _repo_ident(cwd: str) -> str | None:
@@ -203,7 +244,9 @@ def _repo_ident(cwd: str) -> str | None:
         return None
     d = _real(cwd)
     while True:
-        cfg = _git_config(d)
+        cfg, meta_off = _git_meta(d)
+        if meta_off:                    # its git metadata is in an off folder: identified by its own path only
+            return "local:" + d
         if cfg:
             try:
                 with open(cfg, encoding="utf-8", errors="replace") as f:

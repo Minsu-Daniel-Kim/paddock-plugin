@@ -14,7 +14,7 @@
 <line x1="200" y1="102" x2="256" y2="118" stroke="#857f76" stroke-width="1.4" marker-end="url(#arrow-dark)"/>
 <line x1="200" y1="260" x2="252" y2="262" stroke="#857f76" stroke-width="1.4" marker-end="url(#arrow-dark)"/>
 <rect x="240" y="40" width="420" height="290" rx="12" fill="none" stroke="#857f76" stroke-width="1.2" stroke-dasharray="6 5"/>
-<text x="256" y="62" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" fill="#a8a196" text-anchor="start" font-weight="600">Your group's knowledge graph</text>
+<text x="256" y="62" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" fill="#a8a196" text-anchor="start" font-weight="600">Your channel's knowledge graph</text>
 <circle cx="290" cy="120" r="30" fill="#221f1b" stroke="#ece7df" stroke-width="1.4"/>
 <text x="290" y="124" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" fill="#ece7df" text-anchor="middle" font-weight="600">Alex</text>
 <circle cx="290" cy="270" r="34" fill="#221f1b" stroke="#ece7df" stroke-width="1.4"/>

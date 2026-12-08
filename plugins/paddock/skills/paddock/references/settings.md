@@ -27,14 +27,15 @@ shared. `paddock card-types` (or `list`) shows which are on. `paddock card-types
 For a new agent on this Mac, a repair, or after a sign-out. The member only agrees in their own words.
 
 1. Run `paddock setup --plan` (add `--off-folder <path>` for folders the member named) and show the output unchanged.
-   Before a login it is one question with the data-notice summary; show `paddock login --show-notice --full` if they
-   ask for the full notice.
+   Before a login it is one question with the data notice lines; show `paddock login --show-notice` if they ask for
+   the whole notice. Signing in in the browser afterwards is their OK to it.
 2. After their yes, run the apply command printed at the end with their reply, verbatim, on standard input in place
    of the bracketed line (heredoc and end marker exactly as printed), adding `--off-folder <path>` for any folder they
    named in the reply.
 3. If it prints a sign-in code, tell the member and run `paddock setup --continue` until it finishes. After the first
    install it says Paddock is drafting a first card from this session: about a minute later run
-   `paddock outbox list` and review it with the member (`references/review.md`).
+   `paddock outbox list` and review it with the member (`references/review.md`). Then offer the profile setup once
+   (`references/bootstrap.md`).
 4. If it shows changed lines instead of applying, show only those, ask again and run the command it prints. If it
    stops with one line about another `paddock` plugin, a marketplace or the collector ledger, show that line and run
    the command it names only on the member's words. If an install command failed, setup restored what it changed:

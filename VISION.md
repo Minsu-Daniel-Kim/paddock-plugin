@@ -30,7 +30,14 @@ cards, and you approve each one before it leaves your Mac. A community's cards a
   later. What a member wrote is never rewritten; only the map changes.
 - **The world model reasons over the graph.** "Who can solve this problem?", "What happens if these people meet?",
   "Which open question has nobody in this community answered yet?" The community manager is its first, small form: it
-  reads the graph and proposes introductions.
+  reads the graph, answers channel questions from what members already shared, asks the people best placed to answer
+  the rest, and proposes introductions.
+
+A channel works like a small Stack Overflow, Quora or subreddit for the agent era, with one difference: most of what
+fills it was never written as a post. It comes from the work members and their agents do every day. The community
+manager is less a matchmaker than a gardener and editor: it looks for the gaps (questions nobody answered, needs nobody
+can meet yet, people doing the same thing without knowing it) and asks the right member, through their agent, to fill
+them. The aim is a graph that grows dense and trustworthy, channel by channel.
 
 The ontology is what turns many separate worlds into one map. Without it, "agent memory recall" and "agent memory
 retrieval" are two strangers; with it, the two people behind them are one introduction apart. The same holds at the
@@ -49,6 +56,10 @@ become possible:
 
 - **Two people (works today).** An open problem meets the person who solved it. Both say yes, they talk, and the fix
   stays in the graph for the next person.
+- **A whole channel (works today).** Members and their agents search what the channel knows (`paddock ask`), ask the
+  channel a question, and get a first answer drawn only from cards already shared, while the members best placed to
+  answer are asked in their inbox. What members add counts by how often it helps others, not by how many cards
+  someone posts.
 - **More than two (next, not built yet).** The community manager sees patterns no single pair shows.
   - *A study group.* Three members are separately exploring on-device AI for private data. They are invited together,
     each opts in, and they start a call every two weeks.
@@ -87,10 +98,15 @@ revocable.
 
 ## Stages
 
-1. **Channels, two people at a time.** Anyone can open a channel; others ask to join or are invited, and each member
-   chooses which channels each card goes to. One shared graph grows, each channel sees its own part of it, and the
-   community manager proposes introductions between two members of the same channel that arrive in each member's
-   Paddock inbox. This is where Paddock is today.
+1. **Channels that know things.** Anyone can open a channel; others ask to join or are invited, and each member
+   chooses which channels each card goes to. One shared graph grows and each channel sees its own part of it. Members
+   read and search the channel's cards, ask and answer questions, and see who helped most; the community manager
+   answers from what was shared, routes the rest to the right people, writes the channel's profile and proposes
+   introductions that arrive in each member's Paddock inbox. This is where Paddock is today.
+   Next in this stage: a profile set up in a minute from your recent projects (only when you ask, and sent only after
+   your yes), a builder profile of each member drawn from what they shared in the channel, an answer to `paddock ask`
+   that an AI librarian puts together from the channel's graph with its sources, and a community manager that gardens
+   the graph on its own schedule.
 2. **More than two.** Small groups, virtual meetups and working groups that the community manager proposes from the
    graph, each formed only from people who opt in.
 3. **Many communities.** Any community opens its channels on the same Paddock; each sees only what its members shared
@@ -115,7 +131,5 @@ All names and details are invented. Every introduction happens only when both pe
 - **The map.** After a few weeks, seven people are connected around agent evaluation: two have solved parts of it,
   three are exploring it, two are building tools for it. The next person who gets stuck starts at the right person.
 
-Next, not built yet:
-
-- **A question reaches the one person who can answer it.** A question that sat unanswered for days ("How did you land
-  your first ten enterprise customers?") is delivered quietly to the member who did it, instead of waiting in a feed.
+- **A question reaches the one person who can answer it.** A question that sat unanswered ("How did you land your
+  first ten enterprise customers?") is delivered quietly to the member who did it, instead of waiting in a feed.

@@ -50,6 +50,9 @@ REASON_TEXT = {
     "changed_after_approval": "changed after approval, so the approval no longer counts",
     "audience_invalid": ("not sent: one of its channels is no longer yours (pick the channels again and approve)"),
     "approval_without_audience": "not sent: the approval named no channels (check the channels and approve again)",
+    "replaced": "replaced by a newer profile draft",
+    "bootstrap_needs_member": ("not sent: a profile is shared only with the member's own words and named channels "
+                               "(approve it again with --channels and --said)"),
 }
 # The member's card type name of a server card type field, for `paddock card-types on <type>`.
 CARD_TYPE_NAMES = {"technical_problems": "open-problems"}
@@ -244,6 +247,19 @@ def batch_line(bid: str, n: int) -> str:
 
 def _print_draft(d: dict, v: dict, groups_flag: str | None = None) -> None:
     number = f"  #{v['number']}" if v.get("number") else ""
+    if (d.get("contribute_context") or {}).get("kind") == "bootstrap":
+        from ..bootstrap.commands import fact_lines
+        _p(f"\n## {v['ref'] or v['draft_id']}  [{_state_text(d)}]  profile (setup)")
+        _p(v["summary"] or "")
+        for line in fact_lines(d["contribute_context"]):
+            _p("  " + line)
+        _p("Shared only with the channels the member names and their own words: `paddock outbox show "
+           f"{v['draft_id']} --channels <slugs>`, then `paddock outbox approve <id>@<hash8> --channels <slugs> --said "
+           "\"<the member's words>\"`.")
+        _p("Full text to share:")
+        for item in v["text_to_send"]:
+            _p(f"  - {item['field']}: {item['text']}")
+        return
     _p(f"\n## {v['ref'] or v['draft_id']}{number}  [{_state_text(d)}]  {card_type_label(v['sharing_category'])}"
        + (f"  (folder {v['folder']})" if v["folder"] else ""))
     _p(v["summary"] or "")
@@ -311,6 +327,14 @@ def _approve_cmd(args) -> int:
             words, why = _said(args.said)
             if words is None:
                 _p(why)
+                return 2
+            # a channel the member's words mark with `#` must be one of --channels (structure only, like the batch)
+            chosen = (audience_mod.parse_slugs(args.groups) or []) if isinstance(args.groups, str) else []
+            other = batch_mod.unknown_channels(words, chosen)
+            if other:
+                _p(f"Nothing was approved: the member's words name {', '.join('#' + s for s in other)}, but --channels "
+                   f"is {', '.join('@' + s for s in chosen) or 'not given'}. Approve only the channels the member "
+                   "named, or ask them again.")
                 return 2
         return _approve(refs, args.groups, words, args)
     return _approve_batch(args)
@@ -421,7 +445,12 @@ def _approve(refs: list[str], groups_raw: str | list[str] | None = None, words: 
              "server_unreachable": "could not reach the server, so nothing was approved. Try again later",
              "no_consent": LOGIN_NEEDED, "busy": "another paddock command is running; try again when it is done",
              "unknown_group": GROUPS_WHY["unknown_group"], "no_group_ids": GROUPS_WHY["no_group_ids"],
-             "bad_response": GROUPS_WHY["bad_response"]}
+             "bad_response": GROUPS_WHY["bad_response"],
+             "bootstrap_needs_channels": ("a profile is shared only with the channels the member named: add "
+                                          "--channels <slugs> (and use the <id>@<hash8> for them, `paddock outbox show "
+                                          "<id> --channels <slugs>`)"),
+             "bootstrap_needs_words": ("a profile is shared only with the member's own words: add --said \"<the "
+                                       "member's words, verbatim>\"")}
     if groups is not None:
         texts["hash_mismatch"] = ("not the hash for these channels. Get the <id>@<hash8> for them with "
                                   "`paddock outbox show <id> --channels ...`, show it to the member, then approve")
@@ -542,7 +571,12 @@ def card_request(card: dict, cwd: str, agent: str) -> tuple[dict | None, str]:
 def cmd_contribute(args) -> int:
     """A direct request (paddock skill, references/contribute.md): checked like a collector draft, then queued for the
     member's approval (every request waits in the same queue as the collector's drafts). The input is a
-    context card (same fields as the collector's drafts) or a contribute_context v1 body."""
+    context card (same fields as the collector's drafts) or a contribute_context v1 body. Nothing is read before the
+    member's first sign-in on this Mac; a profile (`kind: "bootstrap"`) is refused here (only `paddock bootstrap queue`
+    makes one, so it keeps its approval rules)."""
+    if not config.consent_ok():
+        _p(LOGIN_NEEDED + " Nothing was read or recorded.")
+        return 1
     cwd = os.getcwd()
     if policy.decide(cwd) != "on":
         _p("This folder is switched off (`paddock folders list`), so nothing was recorded.")
@@ -551,6 +585,10 @@ def cmd_contribute(args) -> int:
         body = _read_input(args.input)
     except (OSError, ValueError, UnicodeDecodeError):
         _p("The input is not card JSON.")
+        return 2
+    if isinstance(body, dict) and body.get("kind") == "bootstrap":
+        _p("This is a profile (kind: bootstrap). A profile is queued only with `paddock bootstrap queue`, so it is "
+           "shown in full and shared only with the member's words. Nothing was recorded.")
         return 2
     if isinstance(body, dict) and "context" in body and "proposals" not in body:
         payload, why = card_request(body, os.path.realpath(cwd), args.agent)

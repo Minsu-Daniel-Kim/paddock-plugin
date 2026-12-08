@@ -87,14 +87,13 @@ def throwaway_keychain(tmp_path, monkeypatch):
 
 
 def test_GRP_23_offline_login_in_codex_sandbox(throwaway_keychain, no_agent, monkeypatch, capsys):
-    """GRP-23 (the Gate session, turn 1): Codex runs `paddock login` with the member's consent words and the network is
-    blocked; the login error is followed by the hint naming Codex."""
+    """GRP-23 (the Gate session, turn 1): Codex runs `paddock login` and the network is blocked; the login error is
+    followed by the hint naming Codex."""
     from fixtures.sessions import closed_port
-    from paddock_member.auth.notice import NOTICE_DIGEST
 
     monkeypatch.setenv("PADDOCK_API_URL", f"http://127.0.0.1:{closed_port()}")
     monkeypatch.setenv("CODEX_THREAD_ID", "synthetic-thread")
-    code = cli.main(["login", "--notice-digest", NOTICE_DIGEST, "--said", "안내 읽었어요, 동의해요"])
+    code = cli.main(["login"])
     err = capsys.readouterr().err
     assert code == 1
     lines = err.rstrip("\n").split("\n")

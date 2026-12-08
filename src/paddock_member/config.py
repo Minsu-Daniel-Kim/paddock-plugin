@@ -4,7 +4,7 @@ Files, all under the data folder `~/.paddock` (700):
 - `~/.paddock/config.json` (600): `{"schema": 1, "auto_collect": true, "ask_before_send": true}`. The one source
   of truth for the usage switches. A missing file, a missing key or a value that is not a JSON boolean reads as the
   launch defaults, so a broken file never turns "ask before send" off.
-- `~/.paddock/consent.json` (written by `paddock login`), `~/.paddock/outbox/` (drafts),
+- `~/.paddock/consent.json` (written by `paddock login` once the browser sign-in completed), `~/.paddock/outbox/` (drafts),
   `~/.paddock/collector/` (collector state), `~/.paddock/policies/projects.json` (folder policy).
 
 From `paddock_member.auth` only `read_token(origin)`, `accepted_notice_version()` and `register(subparsers)`
@@ -19,10 +19,11 @@ import os
 import tempfile
 from types import ModuleType
 
-# The data-flow notice version this build ships with (the one definition; `auth/notice.py` re-exports it next to
-# the notice text). Scanning, extraction and sending run only when the member accepted exactly this version (v3, the
-# layered notice with a summary and a full text); before that nothing is collected.
-NOTICE_VERSION = 3
+# The data notice version this build ships with (the one definition; `auth/notice.py` re-exports it next to the notice
+# text). There is no agreement step: the first completed sign-in on this Mac writes `consent.json`, and scanning,
+# extraction and sending run only once it exists (`consent_ok`); before that nothing is read. A member signed in under
+# an earlier notice version is never asked to sign in again.
+NOTICE_VERSION = 4
 
 SWITCHES = ("auto_collect", "ask_before_send")
 DEFAULTS = {"schema": 1, "auto_collect": True, "ask_before_send": True}
@@ -153,5 +154,6 @@ def accepted_notice_version() -> int | None:
 
 
 def consent_ok() -> bool:
-    """True only when the member accepted this build's notice version."""
-    return accepted_notice_version() == NOTICE_VERSION
+    """True only when the member completed a sign-in on this Mac (the record `paddock login` writes after the browser
+    sign-in, under this or an earlier notice version). Without it nothing is read, extracted or sent."""
+    return accepted_notice_version() is not None

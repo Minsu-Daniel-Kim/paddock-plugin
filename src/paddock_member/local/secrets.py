@@ -8,7 +8,7 @@ Pattern set v1 (`SCANNER_PATTERNS_VERSION`) is the union of two lists:
 
 Uses:
 - `redact(text)`: every match becomes `[REDACTED:<type>]` before a digest is stored or shown to a model.
-- `scan_payload(body)`: every free-text field of a `contribute_context` body against both
+- `scan_payload(body)`: every string of a `contribute_context` body (free text, IDs, status, references) against both
   lists. Any hit blocks the request; it runs when a draft is made and again right before it is sent.
 Neither returns or logs the matched value; callers only see rule names.
 """
@@ -201,10 +201,24 @@ def scan_text(text: str) -> list[str]:
     return sorted(set(scan(text)) | set(_server_rules(text)))
 
 
+def string_values(value) -> Iterator[str]:  # noqa: ANN001
+    """Every string anywhere in a body (free text, IDs, enums, references, status, dates): all of it is caller-supplied
+    or derived from caller input, and all of it leaves this Mac."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for v in value.values():
+            yield from string_values(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from string_values(v)
+
+
 def scan_payload(body: Mapping) -> list[str]:
-    """Rule names that match any free-text field of the body, from both lists. Empty = clean."""
+    """Rule names that match any string field of the body (free text and every identifier, status or reference), from
+    both lists. Empty = clean."""
     hits: set[str] = set()
-    for _, text in free_text_fields(body):
+    for text in string_values(body):
         hits.update(scan(text))
         hits.update(_server_rules(text))
     return sorted(hits)

@@ -8,7 +8,7 @@ import re
 from paddock_member import cli
 
 SKILLS = pathlib.Path(__file__).resolve().parents[2] / "plugins" / "paddock" / "skills"     # M4-16 repo-root layout
-REFERENCES = {"contribute": {"contribute"}, "review": {"outbox", "preview"},
+REFERENCES = {"contribute": {"contribute"}, "bootstrap": {"bootstrap", "outbox"}, "review": {"outbox", "preview"},
               "me": {"me", "retract", "doctor", "login", "logout", "whoami", "devices", "profile", "uninstall"},
               "settings": {"settings", "folders", "card-types", "setup"}, "inbox": {"inbox", "contact"},
               "channels": {"channels"}, "channels-profile": {"channels"}, "ask": {"ask", "cards"}, "questions": {"questions"},

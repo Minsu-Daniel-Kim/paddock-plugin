@@ -1,6 +1,7 @@
-"""MBR-11 with notice v2 (identity-and-groups §13.1; security-data §13.5; M11-06), reduced by ADR-023 [023.2]
-(M11-22): a Mac without a record of this build's notice (none, or another version) collects nothing until the member
-logs in, and the hooks stay silent (the once-a-day "connect a login" note of the v1 branch was removed).
+"""MBR-11 (identity-and-groups §13.1; security-data §13.5), reduced by ADR-023 [023.2] (M11-22) and the notice decision
+of 2026-12-07 (CG-25, M13-10): a Mac without a sign-in record collects nothing until the member signs in, and the hooks
+stay silent (the once-a-day "connect a login" note of the v1 branch was removed). A record of an earlier notice version
+counts: a signed-in member is never asked to sign in again because the notice changed.
 
 The collector and the hook run for real on synthetic sessions; the auth subpackage is the fake one of
 `fixtures/sessions.py` (its accepted notice version is set per step) and the headless agents are the fake runner.
@@ -38,15 +39,16 @@ def _markers() -> list[str]:
 LOGIN_NOTE_WORDS = ("로그인을 연결해 주세요", "connect a login", "notice changed")
 
 
-@pytest.mark.parametrize("recorded", [None, 2, 4])
+@pytest.mark.parametrize("earlier", [3, 4])
 def test_MBR_11_no_consent_record_blocks_collection_until_login(env, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
                                                                 capsys: pytest.CaptureFixture[str],
-                                                                recorded: int | None) -> None:
-    """MBR-11: without a consent record of this build's notice version (no record, or another version), the collector
-    neither scans nor extracts and nothing is sent; every hook of every agent prints nothing, leaves no marker, starts
-    no run and writes no file. After the member accepted v3 at login, collection runs as before."""
-    env.auth.notice = recorded
-    assert member_config.NOTICE_VERSION == 3 and not member_config.consent_ok()
+                                                                earlier: int) -> None:
+    """MBR-11, CG-25 (safety core: nothing is read before the member has signed in): without a sign-in record the
+    collector neither scans nor extracts and nothing is sent; every hook of every agent prints nothing, leaves no
+    marker, starts no run and writes no file. Once the member signed in (a record of v4, or of v3 from an earlier
+    client), collection runs as before."""
+    env.auth.notice = None
+    assert member_config.NOTICE_VERSION == 4 and not member_config.consent_ok()
     write_claude(env, sid="s1")
     discovered: list[str] = []
     for name, ad in ADAPTERS.items():
@@ -67,7 +69,7 @@ def test_MBR_11_no_consent_record_blocks_collection_until_login(env, monkeypatch
         if os.path.isdir(member_config.paddock_dir()) else []
     assert after == before                                                   # no stamp, no marker, no state file
 
-    env.auth.notice = 3                                                      # logged in with the v3 notice
+    env.auth.notice = earlier                                                # signed in (now, or under v3)
     st = collector.run(baseline=0.0, force_batch=True)
     assert "skipped" not in st and st["chunks"] == 1
     assert "claude_code" in discovered and env.fake.calls >= 1

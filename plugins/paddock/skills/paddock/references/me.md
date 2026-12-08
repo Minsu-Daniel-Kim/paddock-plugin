@@ -10,19 +10,18 @@
 
 ## Logging in
 
-Setup logs the member in on the first install (`settings.md`). When a command says the member is not logged in, or
-the data notice has a new version:
+Setup logs the member in on the first install (`settings.md`). When a command says the member is not logged in:
 
-1. Run `paddock login --show-notice` and show the notice summary unchanged; if the member asks for the whole notice,
-   show `paddock login --show-notice --full` unchanged. Ask whether they agree.
-2. Only after they agree, run the command it printed with their reply, verbatim, on standard input in place of the
-   bracketed line (the quoted heredoc and end marker exactly as printed). Add `--label "<name>"` if they want to name
-   this Mac in their device list.
-3. Tell them the code and that they sign in in the browser and check the same code there. Run
+1. Run `paddock login` (add `--label "<name>"` if they want to name this Mac in their device list). It prints the data
+   notice lines and a sign-in code; show them unchanged. Signing in in the browser is the member's OK to the notice:
+   there is no separate yes to collect. If they ask for the whole notice, show `paddock login --show-notice` unchanged.
+   Nothing on this Mac is read before the sign-in completes.
+2. Tell them the code and that they sign in in the browser and check the same code there. Run
    `paddock login --continue` until it finishes; if the code expired, start again.
+3. A member who was signed in before a new notice version is not asked to sign in again.
 4. If it says a handle is needed, ask which one (offer its suggestion) and run
    `paddock profile set --handle <handle>`. If they are in no channel yet, offer to join one
-   (`channels.md`).
+   (`channels.md`), and offer the profile setup once (`bootstrap.md`).
 
 Never ask the member for a token; none is ever printed.
 

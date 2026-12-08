@@ -35,6 +35,7 @@ def iso(ts: float) -> str:
 
 
 from paddock_member.auth import notice as _real_notice  # noqa: E402  the real texts, imported before any swap
+from paddock_member.auth.login import notice_lines as _real_notice_lines  # noqa: E402
 
 
 class FakeAuth(types.ModuleType):
@@ -54,19 +55,19 @@ class FakeAuth(types.ModuleType):
     def accepted_notice_version(self) -> int | None:
         return self.notice
 
-    # The first `paddock setup` (one question, member-agent §14.1): the real notice texts, and a sign-in that the test
-    # decides (`login_rc`: 0 signs in, 3 is still waiting, anything else fails). `login_words` records what it got.
+    # The first `paddock setup` (one question, member-agent §14.1): the real notice lines, and a sign-in that the test
+    # decides (`login_rc`: 0 signs in, 3 is still waiting, anything else fails). `login_starts` counts the starts.
     login_rc = 0
-    login_words: list = []
+    login_starts = 0
 
-    def notice_summary(self) -> str:
-        return _real_notice.NOTICE_SUMMARY
+    def notice_lines(self) -> str:
+        return _real_notice_lines()
 
     def notice_digest(self) -> str:
         return _real_notice.NOTICE_DIGEST
 
-    def login_with_words(self, words, args, *, again, wait) -> int:
-        self.login_words = [*self.login_words, words]
+    def start_login(self, args, *, again, wait) -> int:
+        self.login_starts += 1
         return self._sign_in()
 
     def continue_login(self, *, again, wait) -> int:

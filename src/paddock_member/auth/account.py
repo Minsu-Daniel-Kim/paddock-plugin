@@ -47,7 +47,7 @@ def cmd_whoami(args) -> int:
     _p(f"Logged in as: {who}")
     _p(f"- member id: {member_id or '-'}")
     _p(f"- Server: {api.origin}")
-    _p(f"- Data notice: {'v%d accepted' % notice if notice else 'not accepted on this Mac'}")
+    _p(f"- Signed in on this Mac: {'yes' if notice else 'no (paddock login)'}")
     if not handle:
         _p("To pick a handle: `paddock profile set --handle <handle>`")
     return 0

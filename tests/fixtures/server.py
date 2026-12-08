@@ -22,8 +22,8 @@ Login, devices and profile (identity-and-groups §3.2, §3.5, §12, §14; the M1
 `paddock/core/contracts/identity_api.py`): `POST /v1/auth/login/start` (no auth needed; a valid Bearer token is the
 same-device proof, ADR-023 [023.3]: the login still ends as the member of the signed-in identity, `login_member`, and
 `same_device` records whether the token was that member's; 503 `login.closed` while `login_open` is False), `POST /v1/auth/login/poll` (body
-{poll_token, notice_version, consent}; 409 `login.notice_outdated` for another version or digest, 422 `invalid_input`
-for a consent of neither shape, 410 `login.expired` for an unknown or ended poll token; then the next step of
+{poll_token} only: the completed browser sign-in is the notice consent, notice decision 2026-12-07; 422 `invalid_input`
+for any other body, 410 `login.expired` for an unknown or ended poll token; then the next step of
 `poll_plan`: `pending` 428, `("slow_down", n)` 429 {interval: n}, `denied` / `email_unverified` 403,
 `expired` 410, `unavailable` 503 `login.provider_unavailable`, `ok` 200 {token, member,
 needs_handle, handle_suggestion?} once), `POST /v1/auth/logout`, `GET /v1/me/devices`, `POST
@@ -80,10 +80,8 @@ from paddock_member.local import secrets
 MEMBER_A = "11111111-1111-4111-8111-111111111111"
 MEMBER_B = "22222222-2222-4222-8222-222222222222"
 MEMBER_NEW = "33333333-3333-4333-8333-333333333333"
-# The server's notice v3 digest (paddock/core/contracts/notice.py NOTICE_DIGEST, summary + full), written here so that the client's
-# own copy of the notice is checked against the server's value, not against itself.
-SERVER_NOTICE_VERSION = 3
-SERVER_NOTICE_DIGEST = "37f3d38f660398b4"
+# The server's notice version (paddock/core/contracts/notice.py NOTICE_VERSION): a completed sign-in records it.
+SERVER_NOTICE_VERSION = 4
 HANDLE_RULE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$")
 RESERVED_HANDLES = {"admin", "paddock", "operator", "system", "support", "help", "me", "everyone"}
 VERIFICATION_URI = "https://login.paddock.test/device"
@@ -125,7 +123,7 @@ class FakeServer:
         self.handle_suggestion: str | None = "avery-sample"
         self.login_member = MEMBER_NEW          # the member of the identity that signs in at the provider
         self.same_device: list[bool] = []       # per finished login: did login/start carry that member's own token
-        self.attempts: dict[str, dict] = {}     # poll_token -> {"state", "polls", "claim", "label", "consent"}
+        self.attempts: dict[str, dict] = {}     # poll_token -> {"state", "polls", "claim", "label"}
         self.devices: dict[str, dict] = {}      # token -> {"credential_id", "label", "created_at", "expires_at"}
         self.revoked: list[str] = []
         self.profiles: dict[str, dict] = {}     # member -> {"handle", "display_name", "bio", "profile_hidden"}
@@ -375,31 +373,14 @@ class FakeServer:
                 return self._send(200, {k: v for k, v in doc.items() if v is not None})
 
             def _login_poll(self, body):
-                if not isinstance(body, dict) or set(body) != {"poll_token", "notice_version", "consent"} \
-                        or not isinstance(body["poll_token"], str) or not isinstance(body["notice_version"], int):
+                if not isinstance(body, dict) or set(body) != {"poll_token"} or not isinstance(body["poll_token"], str):
                     return self._lerr(422, "invalid_input", "invalid_input")
-                consent = body["consent"]
-                words = consent.get("member_words") if isinstance(consent, dict) else None
-                if consent == {"method": "terminal"}:
-                    pass
-                elif (isinstance(consent, dict) and consent.get("method") == "member_words"
-                      and set(consent) <= {"method", "member_words", "session_ref", "notice_digest"}
-                      and isinstance(words, str) and words.strip() and len(words) <= 500
-                      and isinstance(consent.get("notice_digest"), str)
-                      and re.fullmatch(r"[0-9a-f]{16}", consent["notice_digest"])):
-                    if consent["notice_digest"] != SERVER_NOTICE_DIGEST:
-                        return self._lerr(409, "forbidden", "login.notice_outdated")
-                else:
-                    return self._lerr(422, "invalid_input", "invalid_input")
-                if body["notice_version"] != SERVER_NOTICE_VERSION:
-                    return self._lerr(409, "forbidden", "login.notice_outdated")
                 with server.lock:
                     attempt = server.attempts.get(body["poll_token"])
                     if attempt is None or attempt["state"] != "pending":
                         return self._lerr(410, "not_found", "login.expired")
                     step = server.poll_plan[min(attempt["polls"], len(server.poll_plan) - 1)]
                     attempt["polls"] += 1
-                    attempt["consent"] = consent
                     if isinstance(step, tuple) and step[0] == "slow_down":
                         return self._lerr(429, "forbidden", "login.slow_down", {"interval": step[1]})
                     simple = {"pending": (428, "forbidden", "login.pending", None),

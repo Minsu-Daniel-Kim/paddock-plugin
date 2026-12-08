@@ -94,11 +94,10 @@ def test_MBR_11_folder_switched_off_after_draft_is_not_sent(env, server, monkeyp
     assert store.load(d["draft_id"])["reason"] == "project_off"
 
 
-@pytest.mark.parametrize("notice", [None, 1, 2, 4])           # the current notice is v3 (M11-20)
-def test_MBR_11_no_consent_no_scan(env, monkeypatch, notice):
-    """MBR-11: without a consent record, or with another notice version, the collector neither scans nor
-    extracts; nothing is sent either."""
-    env.auth.notice = notice
+def test_MBR_11_no_consent_no_scan(env, monkeypatch):
+    """MBR-11, CG-25: without a sign-in record on this Mac the collector neither scans nor extracts; nothing is sent
+    either. (A record of any notice version counts as signed in: tests/auth/test_consent_v2.py.)"""
+    env.auth.notice = None
     write_claude(env, sid="s1")
     for ad in ADAPTERS.values():
         monkeypatch.setattr(ad, "discover", lambda *a: pytest.fail("a session store was scanned"))
