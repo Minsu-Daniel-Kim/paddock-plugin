@@ -1,0 +1,11 @@
+flowchart TB
+  share["You share what you solved<br/>your words, your yes"]
+  echo["Echo<br/>up to two related cards come back"]
+  kg[("Your facts join<br/>the channel graph")]
+  cited["Peers ask<br/>the answer cites your card"]
+  receipt["Receipt and points<br/>counted by use, not volume"]
+  demand["Demand in your outbox<br/>Rare here on your profile"]
+  gardener["Community manager<br/>finds a gap, asks one best-placed member"]
+  share --> echo --> kg --> cited --> receipt --> demand --> share
+  kg -.-> gardener
+  gardener -.-> share

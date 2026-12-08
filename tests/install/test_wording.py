@@ -17,9 +17,13 @@ Daniel 2026-12-03: three generated diagrams (knowledge-graph, how-it-connects, t
 light and dark, plus one illustration without text (hero.jpg).
 
 v0.2.5 public docs (Daniel 2026-12-08, the approved docs blueprint): HOW_IT_WORKS.md is a fourth public document under
-the same rules. The README keeps hero.jpg and draws its flows in Mermaid; each generated diagram moved to the one
-document it belongs to: how-it-connects to HOW_IT_WORKS.md, knowledge-graph to VISION.md, trust-boundary to
-SECURITY.md. The README stays the only document with an Acknowledgements section."""
+the same rules. The README keeps hero.jpg; each generated diagram moved to the one document it belongs to:
+how-it-connects to HOW_IT_WORKS.md, knowledge-graph to VISION.md, trust-boundary to SECURITY.md. The README stays the
+only document with an Acknowledgements section.
+
+GitHub's mobile app shows ```mermaid blocks as code (Daniel 2026-12-08), so the four flow diagrams are rendered from
+their Mermaid sources (docs/images/mermaid/) to light and dark SVGs and shown through <picture> like the others:
+system-loop and reciprocity-flywheel in the README, ontology-bridge and sharing-loop in HOW_IT_WORKS.md."""
 import argparse
 import json
 import os
@@ -134,13 +138,16 @@ def test_public_docs_english_only_without_regional_examples():
     texts = {doc: ACKNOWLEDGEMENTS.sub("", (ROOT / doc).read_text(encoding="utf-8")) for doc in PUBLIC_DOCS}
     texts |= {f.name: f.read_text(encoding="utf-8") for f in IMAGES.glob("*.svg")}
     texts["make_diagram.py"] = (IMAGES / "make_diagram.py").read_text(encoding="utf-8")
+    texts |= {f.name: f.read_text(encoding="utf-8") for f in (IMAGES / "mermaid").glob("*.mmd")}
     found = {where: sorted({m.group(0) for m in pattern.finditer(text)})
              for where, text in texts.items() for pattern in (REGIONAL, GENDERED)
              if pattern.search(text)}
     assert found == {}
     # Each diagram exists only in English, light and dark, and exactly one public document shows both through
     # <picture>; no other public document points at it. The README keeps the illustration.
-    placement = {"knowledge-graph": "VISION.md", "how-it-connects": "HOW_IT_WORKS.md", "trust-boundary": "SECURITY.md"}
+    placement = {"knowledge-graph": "VISION.md", "how-it-connects": "HOW_IT_WORKS.md", "trust-boundary": "SECURITY.md",
+                 "system-loop": "README.md", "reciprocity-flywheel": "README.md",
+                 "ontology-bridge": "HOW_IT_WORKS.md", "sharing-loop": "HOW_IT_WORKS.md"}
     names = sorted(f"{d}-en-{theme}.svg" for d in placement for theme in ("dark", "light"))
     assert sorted(f.name for f in IMAGES.glob("*.svg")) == names
     docs = {doc: (ROOT / doc).read_text(encoding="utf-8") for doc in (*PUBLIC_DOCS, "SECURITY.md")}
@@ -152,6 +159,10 @@ def test_public_docs_english_only_without_regional_examples():
         pictures = re.findall(r"<picture>.*?</picture>", docs[home], re.S)
         assert any(f"{diagram}-en-dark.svg" in p and f"{diagram}-en-light.svg" in p for p in pictures), (diagram, home)
     assert "docs/images/hero.jpg" in readme
+    # Every Mermaid diagram is a pre-rendered picture: GitHub's mobile app shows ```mermaid blocks as code.
+    mermaid = {"system-loop", "reciprocity-flywheel", "ontology-bridge", "sharing-loop"}
+    assert {f.stem for f in (IMAGES / "mermaid").glob("*.mmd")} == mermaid and mermaid <= set(placement)
+    assert all("```mermaid" not in text for text in docs.values())
     assert not re.search(r"[\uac00-\ud7af]", readme) and "not in English yet" not in readme  # all output is English now
 
 

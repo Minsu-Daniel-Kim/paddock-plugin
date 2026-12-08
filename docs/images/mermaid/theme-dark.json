@@ -1,0 +1,33 @@
+{
+  "theme": "base",
+  "htmlLabels": false,
+  "flowchart": {
+    "htmlLabels": false,
+    "curve": "basis",
+    "nodeSpacing": 24,
+    "rankSpacing": 44,
+    "padding": 12,
+    "wrappingWidth": 400
+  },
+  "themeVariables": {
+    "fontFamily": "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif",
+    "fontSize": "15px",
+    "background": "#0d1117",
+    "mainBkg": "#221f1b",
+    "primaryColor": "#221f1b",
+    "primaryTextColor": "#ece7df",
+    "primaryBorderColor": "#a8a196",
+    "nodeBorder": "#a8a196",
+    "lineColor": "#a8a196",
+    "textColor": "#ece7df",
+    "clusterBkg": "#15130f",
+    "clusterBorder": "#4a453d",
+    "titleColor": "#a8a196",
+    "edgeLabelBackground": "#15130f",
+    "secondaryColor": "#3a2417",
+    "tertiaryColor": "#221f1b",
+    "darkMode": true
+  },
+  "markdownAutoWrap": false,
+  "themeCSS": ".edgeLabel rect { opacity: 1 !important; }"
+}

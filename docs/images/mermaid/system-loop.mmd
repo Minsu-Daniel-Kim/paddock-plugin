@@ -1,0 +1,23 @@
+flowchart TB
+  subgraph MAC["On your Mac: paddock-plugin in Claude Code, Codex, Gemini CLI or Antigravity"]
+    M["Channel map<br/>what your channels have solved"]
+    S["Your agent sessions<br/>a short, masked digest stays local"]
+    D["card-v4 draft, written by your own agent<br/>problem · decision · how · outcome · caveat"]
+    Y{"You approve<br/>the exact text"}
+    S --> D --> Y
+    M -. "offers once to check<br/>when you are stuck" .-> S
+  end
+
+  subgraph SRV["Paddock server: one living graph, each channel sees its part"]
+    G[("Knowledge graph + typed ontology<br/>SOLVED · USED · BUILDING · LOOKING_FOR<br/>HAS_BROADER · RELATED_TO · time and status")]
+    L["Librarian agent<br/>follows the graph step by step,<br/>answers only from cards it read"]
+    CM["Community manager agent<br/>proactively finds and fills gaps ·<br/>grows the ontology · introduces people ·<br/>opens 7-day pods"]
+    G --> L
+    G --> CM
+    CM -- "fills gaps, links topics" --> G
+  end
+
+  Y -- "approved card" --> G
+  L -- "cited answer<br/>and who to talk to" --> S
+  CM -- "inbox: well-aimed asks,<br/>introductions, pod invites" --> S
+  G -. "topic map,<br/>once a day" .-> M

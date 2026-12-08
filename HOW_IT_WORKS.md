@@ -128,26 +128,11 @@ Here is why the ontology matters, in one synthetic example. Riley's card is atta
 question about timeouts would never reach it by words alone. A `RELATED_TO` link between that technology and
 *Connection pooling* is the bridge:
 
-```mermaid
-flowchart TB
-  Q["Alex asks the channel:<br/>background jobs time out under burst load,<br/>has anyone fixed this?"]
-  T1(["Topic: Queue timeouts"])
-  T2(["Topic: Database reliability"])
-  T3(["Topic: Connection pooling"])
-  X1(["Technology: a connection pooler"])
-  C1["Sam's card · SOLVED<br/>pool exhaustion under burst load<br/>p95 wait from 2 s to 80 ms, one caveat"]
-  C2["Riley's card · USED<br/>the pooler in production<br/>a different trade-off"]
-  C3["Jordan's card · LOOKING_FOR<br/>the same problem, still open"]
-  ANS["Answer to Alex<br/>cites Sam's and Riley's cards, numbers and caveats kept<br/>suggests Sam and Riley, not Jordan"]
-  Q -- "1. start at the nearest topic" --> T1
-  T1 -- "2. HAS_BROADER" --> T2
-  T3 -- "3. HAS_BROADER, followed down" --> T2
-  X1 == "RELATED_TO, the bridge" ==> T3
-  C1 -- "about" --> T3
-  C2 -- "about" --> X1
-  C3 -. "about" .-> T3
-  T3 -- "4. read the cards on both sides of the bridge" --> ANS
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ontology-bridge-en-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/ontology-bridge-en-light.svg">
+  <img src="docs/images/ontology-bridge-en-light.svg" alt="Alex asks the channel why background jobs time out under burst load. The librarian starts at the nearest topic, Queue timeouts, goes up HAS_BROADER to Database reliability, follows HAS_BROADER down to Connection pooling, and crosses the RELATED_TO bridge to the technology a connection pooler. Sam's SOLVED card is about Connection pooling, Riley's USED card is about the pooler, and Jordan's LOOKING_FOR card is about the same open problem. Reading the cards on both sides of the bridge, the answer to Alex cites Sam's and Riley's cards with their numbers and caveats and suggests Sam and Riley, not Jordan." width="100%">
+</picture>
 
 The librarian can enter at *Queue timeouts*, go up to the broader *Database reliability*, come down to the narrower
 *Connection pooling*, and cross the bridge to the pooler. It reads both cards and suggests Sam and Riley. Jordan's
@@ -213,19 +198,11 @@ A gap closes by itself when its condition goes away, for example when someone sh
 
 ## 8. Why sharing pays off
 
-```mermaid
-flowchart LR
-  share["You share what you solved<br/>your words, your yes"]
-  echo["Echo<br/>up to two related cards come back"]
-  kg[("Your facts join<br/>the channel graph")]
-  cited["Peers ask<br/>the answer cites your card"]
-  receipt["Receipt and points<br/>counted by use, not volume"]
-  demand["Demand in your outbox<br/>Rare here on your profile"]
-  gardener["Community manager<br/>finds a gap, asks one best-placed member"]
-  share --> echo --> kg --> cited --> receipt --> demand --> share
-  kg -.-> gardener
-  gardener -.-> share
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sharing-loop-en-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/sharing-loop-en-light.svg">
+  <img src="docs/images/sharing-loop-en-light.svg" alt="You share what you solved, in your words and with your yes. Echo brings back up to two related cards; your facts join the channel graph; peers ask and the answer cites your card; a receipt and points are counted by use, not volume; demand shows in your outbox and Rare here on your profile, which leads you to share again. The community manager reads the graph, finds a gap and asks the one best-placed member to share." width="100%">
+</picture>
 
 - **Depth.** In an open channel, a member who has shared nothing yet reads each card's label and a 240-character
   excerpt. Their first card, or another member marking their answer helpful or citing their card, opens whole cards.

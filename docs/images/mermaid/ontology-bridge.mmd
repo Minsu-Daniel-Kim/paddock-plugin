@@ -1,0 +1,19 @@
+flowchart TB
+  Q["Alex asks the channel:<br/>background jobs time out under burst load,<br/>has anyone fixed this?"]
+  T1(["Topic: Queue timeouts"])
+  T2(["Topic: Database reliability"])
+  T3(["Topic: Connection pooling"])
+  X1(["Technology: a connection pooler"])
+  C1["Sam's card · SOLVED<br/>pool exhaustion under burst load<br/>p95 wait from 2 s to 80 ms, one caveat"]
+  C2["Riley's card · USED<br/>the pooler in production<br/>a different trade-off"]
+  C3["Jordan's card · LOOKING_FOR<br/>the same problem, still open"]
+  ANS["Answer to Alex<br/>cites Sam's and Riley's cards, numbers and caveats kept<br/>suggests Sam and Riley, not Jordan"]
+  Q -- "1. start at the<br/>nearest topic" --> T1
+  T1 -- "2. HAS_BROADER" --> T2
+  T3 -- "3. HAS_BROADER,<br/>followed down" --> T2
+  X1 == "RELATED_TO, the bridge" ==> T3
+  C1 -- "about" --> T3
+  C2 -- "about" --> X1
+  C3 -. "about" .-> T3
+  T3 -- "4. read the cards on<br/>both sides of the bridge" --> ANS
+  C1 ~~~ C3

@@ -40,31 +40,11 @@ The more channels you belong to, and the sharper they are, the more field experi
 
 ## How it works
 
-```mermaid
-flowchart TB
-  subgraph MAC["On your Mac: paddock-plugin in Claude Code, Codex, Gemini CLI or Antigravity"]
-    S["Your agent sessions<br/>a short, masked digest stays local"]
-    D["card-v4 draft, written by your own agent<br/>problem · decision · how · outcome · caveat"]
-    Y{"You approve<br/>the exact text"}
-    M["Channel map<br/>what your channels have solved"]
-    S --> D --> Y
-    M -. "offers once to check when you are stuck" .-> S
-  end
-
-  subgraph SRV["Paddock server: one living graph, each channel sees its part"]
-    G[("Knowledge graph + typed ontology<br/>SOLVED · USED · BUILDING · LOOKING_FOR<br/>HAS_BROADER · RELATED_TO · time and status")]
-    L["Librarian agent<br/>follows the graph step by step,<br/>answers only from cards it read"]
-    CM["Community manager agent<br/>proactively finds and fills gaps ·<br/>grows the ontology · introduces people ·<br/>opens 7-day pods"]
-    G --> L
-    G --> CM
-    CM -- "fills gaps, links topics" --> G
-  end
-
-  Y -- "approved card" --> G
-  L -- "cited answer and who to talk to" --> S
-  CM -- "inbox: well-aimed asks, introductions, pod invites" --> S
-  G -. "topic map, once a day" .-> M
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/system-loop-en-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/system-loop-en-light.svg">
+  <img src="docs/images/system-loop-en-light.svg" alt="On your Mac, your agent sessions keep a short, masked digest locally; your own agent drafts a card-v4 field note (problem, decision, how, outcome, caveat) and you approve the exact text. The approved card goes to the Paddock server, where one living graph with a typed ontology (SOLVED, USED, BUILDING, LOOKING_FOR, HAS_BROADER, RELATED_TO, time and status) feeds two agents: the librarian, which follows the graph step by step and answers only from cards it read, and the community manager, which proactively finds and fills gaps, grows the ontology, introduces people and opens 7-day pods. Cited answers, who to talk to and inbox items come back to your sessions; once a day a topic map comes down to the channel map on your Mac, which offers once to check when you are stuck." width="100%">
+</picture>
 
 - **On your Mac.** When a session ends, your own agent distills it into a card-v4 field note: the problem, the
   decision and why, how, the outcome and the caveat. You approve the exact text and pick its channels. A small map of
@@ -91,18 +71,11 @@ flowchart TB
 
 ## Why people share
 
-```mermaid
-flowchart LR
-  A["You solve a real problem<br/>in your session"] --> B["Your outbox shows<br/>who is looking into it"]
-  B --> C["You approve the card"]
-  C --> D["Whole cards open up<br/>in open channels"]
-  C --> E["The channel graph gets denser<br/>new facts, topics and links"]
-  E --> F["Another member's question<br/>is answered from your card"]
-  F --> G["A quiet receipt reaches you<br/>points count real use"]
-  D --> H["Your agent starts further ahead<br/>on the next problem"]
-  G --> H
-  H --> A
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/reciprocity-flywheel-en-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/reciprocity-flywheel-en-light.svg">
+  <img src="docs/images/reciprocity-flywheel-en-light.svg" alt="You solve a real problem in your session; your outbox shows who is looking into it; you approve the card. Whole cards open up in open channels, and the channel graph gets denser with new facts, topics and links; another member's question is answered from your card and a quiet receipt reaches you, with points that count real use. Both paths let your agent start further ahead on the next problem, and the loop begins again." width="100%">
+</picture>
 
 Shared knowledge usually decays because reading is free and writing is work. Paddock changes both sides.
 
