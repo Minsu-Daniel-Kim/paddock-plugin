@@ -721,8 +721,8 @@ def run_batch(led, rows, now, stats, runner: str = "claude", project_key: str | 
                       "session_kind": n.get("session_kind") or r["ckind"],
                       "observed_at": config.iso(r["observed_at"]) if r["observed_at"] else None,
                       "project": n.get("project"),
-                      # noise rule: own dev setup, environment issues and chores never reach the batch step
-                      "items": prompts.member_work_only(n.get("items"))})
+                      # noise rule: personal setup, environment issues and chores never reach the batch step
+                      "items": prompts.shareable_only(n.get("items"))})
     if not notes:
         return
     note_ids = [n["note_id"] for n in notes]
@@ -757,20 +757,32 @@ def run_batch(led, rows, now, stats, runner: str = "claude", project_key: str | 
         chunks = {r["chunk_id"]: r for r in led.q(
             f"SELECT * FROM chunks WHERE chunk_id IN ({','.join('?' * len(chunk_ids))})", tuple(chunk_ids))}
         for d in out.get("drafts") or []:
+            if d.get("about") not in prompts.SHAREABLE:      # the noise rule again, on the batch model's own cards
+                dropped += 1
+                continue
+            d = repaired(runner, d, model_notes, stats)
+            if d is None:
+                dropped += 1                                   # dropped: weak (the structure gate, after one repair)
+                continue
             payload = batch.build_payload(d, notes, chunks, KEY_SALT, now)
             if payload is None:
                 dropped += 1
                 continue
             hits = batch.scan_payload(payload)
             if hits:
-                # one rewrite request, with the matched values already masked, then scan again
+                # one rewrite request, with the matched values masked by both scanner lists (the card is blocked if
+                # anything still matches), then the card gate and the scan again
+                mask = batch.redact_draft_text(d)
                 try:
-                    obj2 = extract.call(runner, prompts.rewrite_prompt(batch.redact_draft_text(d), hits),
-                                        prompts.BATCH_SCHEMA["properties"]["drafts"]["items"],
-                                        _model_for(runner, "batch"))
+                    if not _clean_for_model(mask):
+                        raise extract.ExtractError("bad_output")
+                    obj2 = extract.call(runner, prompts.rewrite_prompt(mask, hits),
+                                        prompts.DRAFT_SCHEMA, _model_for(runner, "batch"))
                     record_success(led, runner)
-                    d2 = extract.validate(obj2, prompts.BATCH_SCHEMA["properties"]["drafts"]["items"])
-                    payload = batch.build_payload(d2, notes, chunks, KEY_SALT, now)
+                    d2 = extract.validate(obj2, prompts.DRAFT_SCHEMA)
+                    for k in _KEPT_BY_REWRITE:
+                        d2[k] = d.get(k)
+                    payload = batch.build_payload(d2, notes, chunks, KEY_SALT, now) if gate_ok(d2) else None
                     hits = batch.scan_payload(payload) if payload else ["invalid"]
                     d = d2
                 except extract.ExtractError:
@@ -810,6 +822,60 @@ def run_batch(led, rows, now, stats, runner: str = "claude", project_key: str | 
 
 
 # --------------------------------------------------------------------------- outbox
+
+# What a repair or a rewrite may not change: the card stays this card (its category, classification, graph identity
+# and the notes it rests on).
+_KEPT_BY_REPAIR = ("category", "about", "predicate", "object_type", "label", "note_ids", "change")
+_KEPT_BY_REWRITE = ("category", "about", "predicate", "object_type", "note_ids", "change")
+
+
+def _clean_for_model(value) -> bool:  # noqa: ANN001
+    """True when no string of `value` still matches either scanner list."""
+    return not any(redact.scan_text(s) for s in redact.string_values(value))
+
+
+def gate_ok(d: dict) -> bool:
+    """The card gate a repaired or rewritten card passes again: a shareable `about` and no required field missing."""
+    return d.get("about") in prompts.SHAREABLE and not prompts.missing_fields(d)
+
+
+def repaired(runner: str, d: dict, model_notes: list[dict], stats: dict) -> dict | None:
+    """The structure gate (prompts.missing_fields) with at most one repair call: the card as it is when nothing is
+    missing; else one model call with the notes the card cites (a card citing no note, or a note not in this batch,
+    is dropped before any call); the card and the notes are masked with both scanner lists first and the card is dropped
+    if anything still matches. The repaired card keeps the original's category, classification, graph identity and
+    notes (`_KEPT_BY_REPAIR`) and must then pass the gate; None when it does not, the model says the notes do not show
+    it (`drop`), or the call fails (dropped: weak)."""
+    missing = prompts.missing_fields(d)
+    if not missing:
+        return d
+    ids = [i for i in d.get("note_ids") or [] if isinstance(i, str)]
+    by_id = {n.get("note_id"): n for n in model_notes}
+    if not ids or any(i not in by_id for i in ids):
+        stats["weak"] = stats.get("weak", 0) + 1
+        return None
+    used = batch.redact_draft_text([by_id[i] for i in dict.fromkeys(ids)])
+    card = batch.redact_draft_text(d)
+    if not (_clean_for_model(card) and _clean_for_model(used)):
+        stats["weak"] = stats.get("weak", 0) + 1
+        return None
+    stats["repairs"] = stats.get("repairs", 0) + 1
+    try:
+        obj = extract.call(runner, prompts.repair_prompt(card, missing, used), prompts.REPAIR_SCHEMA,
+                           _model_for(runner, "batch"))
+        fixed = extract.validate(obj, prompts.REPAIR_SCHEMA)
+    except extract.ExtractError:
+        fixed = None
+    if not fixed or fixed.pop("drop", True):
+        stats["weak"] = stats.get("weak", 0) + 1
+        return None
+    for k in _KEPT_BY_REPAIR:
+        fixed[k] = d.get(k)
+    if not gate_ok(fixed):
+        stats["weak"] = stats.get("weak", 0) + 1
+        return None
+    return fixed
+
 
 def handoff(led, now: float, api=None) -> int:
     """Copy drafts the ledger has not handed off yet into the outbox directory. A held draft waits for the member

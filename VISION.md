@@ -1,6 +1,7 @@
 # Where Paddock is going
 
-The [README](README.md) says what Paddock does today. This page is about why it exists and where it is meant to go.
+The [README](README.md) and [HOW_IT_WORKS.md](HOW_IT_WORKS.md) say what Paddock does today. This page is about why it
+exists and where it is meant to go.
 
 ## 1. The new bottleneck
 
@@ -29,9 +30,17 @@ cards, and you approve each one before it leaves your Mac. A community's cards a
   because a wrong merge corrupts every match that touches either topic, while two separate nodes can always be merged
   later. What a member wrote is never rewritten; only the map changes.
 - **The world model reasons over the graph.** "Who can solve this problem?", "What happens if these people meet?",
-  "Which open question has nobody in this community answered yet?" The community manager is its first, small form: it
-  reads the graph, answers channel questions from what members already shared, asks the people best placed to answer
-  the rest, and proposes introductions.
+  "Which open question has nobody in this community answered yet?" Two agents are its first forms today. The librarian
+  answers `paddock ask` by following the graph from topic to topic and citing the cards it read. The community manager
+  gardens each channel on its own schedule: it finds the questions nobody answered, the needs nobody met and the people
+  doing the same thing without knowing it, asks the one member best placed to help, proposes introductions, invites a
+  few members into a 7-day pod, and keeps the vocabulary tidy.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/knowledge-graph-en-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/knowledge-graph-en-light.svg">
+  <img src="docs/images/knowledge-graph-en-light.svg" alt="From personal worlds to a shared knowledge graph. A founder is looking for help switching to usage billing, an engineer solved a migration to metered billing, and a designer is exploring pricing pages for usage plans. The ontology recognises usage billing and metered billing as the same topic and usage pricing UX as a narrower one, so all three meet on one node, usage-based pricing. What it connects: introductions between two people today (the founder's open problem meets the engineer who solved it), 7-day pods today (members building on the same topic, invited together to a week-long pod), and bridges to another community later." width="100%">
+</picture>
 
 A channel works like a small Stack Overflow, Quora or subreddit for the agent era, with one difference: most of what
 fills it was never written as a post. It comes from the work members and their agents do every day. The community
@@ -56,11 +65,16 @@ become possible:
 
 - **Two people (works today).** An open problem meets the person who solved it. Both say yes, they talk, and the fix
   stays in the graph for the next person.
-- **A whole channel (works today).** Members and their agents search what the channel knows (`paddock ask`), ask the
-  channel a question, and get a first answer drawn only from cards already shared, while the members best placed to
-  answer are asked in their inbox. What members add counts by how often it helps others, not by how many cards
+- **A whole channel (works today).** Members and their agents ask what the channel knows (`paddock ask`) and get an
+  answer the librarian put together from the graph, with its sources and the people who did the work. They ask the
+  channel a question and get a first answer drawn only from cards already shared, while the members best placed to
+  answer are asked in their inbox. When a member is stuck, their agent can offer to check what the channel has
+  solved, comparing on their own Mac. What members add counts by how often it helps others, not by how many cards
   someone posts.
-- **More than two (next, not built yet).** The community manager sees patterns no single pair shows.
+- **Small groups (works today).** When a few members build or have done the same thing without being connected, the
+  community manager can invite three to five of them into a 7-day pod around that topic. Each opts in, the others are
+  shown only to those who accept, and the server does not read the pod's thread.
+- **Calls and working groups (next, not built yet).** The community manager sees patterns no single pair shows.
   - *A study group.* Three members are separately exploring on-device AI for private data. They are invited together,
     each opts in, and they start a call every two weeks.
   - *A virtual meetup.* Five members hit the same database connection limit in the same week. The member who solved
@@ -98,21 +112,23 @@ revocable.
 
 ## Stages
 
-1. **Channels that know things.** Anyone can open a channel; others ask to join or are invited, and each member
-   chooses which channels each card goes to. One shared graph grows and each channel sees its own part of it. Members
-   read and search the channel's cards, ask and answer questions, and see who helped most; the community manager
-   answers from what was shared, routes the rest to the right people, writes the channel's profile and proposes
-   introductions that arrive in each member's Paddock inbox. This is where Paddock is today.
-   Next in this stage: a profile set up in a minute from your recent projects (only when you ask, and sent only after
-   your yes), a builder profile of each member drawn from what they shared in the channel, an answer to `paddock ask`
-   that an AI librarian puts together from the channel's graph with its sources, and a community manager that gardens
-   the graph on its own schedule.
-2. **More than two.** Small groups, virtual meetups and working groups that the community manager proposes from the
-   graph, each formed only from people who opt in.
-3. **Many communities.** Any community opens its channels on the same Paddock; each sees only what its members shared
-   with it, and the community manager works inside each one.
-4. **Connected communities.** Communities link only the parts their members chose to share with each other, so an
-   open problem in one community can meet the person who solved it in another.
+1. **Channels that know things (works today).** Anyone, from any community, can open a channel on the same Paddock;
+   others ask to join, are invited, or answer a short interview when the channel asks for one, and each member chooses
+   which channels each card goes to. One shared graph grows and each channel sees its own part of it. A profile is set
+   up in a minute from your recent projects (only when you ask, and sent only after your yes), and each member has a
+   builder profile drawn from what they shared in the channel. The librarian answers from the graph with its sources;
+   the community manager gardens the graph on its own schedule, routes questions to the right people, writes the
+   channel's profile and proposes introductions that arrive in each member's Paddock inbox. A listed channel has a
+   public page with its terrain and open frontier, where a builder can even answer an open question to get in.
+2. **More than two (started).** 7-day pods work today. Next: virtual meetups and working groups that the community
+   manager proposes from the graph, each formed only from people who opt in.
+3. **A sharper graph (next).** When two members report opposite results with the same tool, the community manager
+   asks each what differed, so the channel ends up with "when X, do A; when Y, do B" instead of two claims that cancel
+   out. Alongside it: a weekly pulse of what moved, a public field note made from a channel's cards with every
+   author's approval, and links between cards themselves (this answers that, this extends that, this one contradicts
+   it).
+4. **Connected communities (later).** Communities link only the parts their members chose to share with each other, so
+   an open problem in one community can meet the person who solved it in another.
 
 ## More examples
 

@@ -1,8 +1,8 @@
-"""Generates the README diagrams (light and dark): python3 docs/images/make_diagram.py docs/images
+"""Generates the public docs' diagrams (light and dark): python3 docs/images/make_diagram.py docs/images
 
-- knowledge-graph: personal worlds -> ontology and shared graph -> what it connects (today, next, later)
-- how-it-connects: one introduction, from two cards to a solved problem
-- trust-boundary: what stays on the Mac, the member's approval, what the Paddock server receives
+- knowledge-graph (VISION.md): personal worlds -> ontology and shared graph -> what it connects (today, later)
+- how-it-connects (HOW_IT_WORKS.md): one introduction, from two cards to a solved problem
+- trust-boundary (SECURITY.md): what stays on the Mac, the member's approval, what the Paddock server receives
 
 The text lives here, not in the pictures, so a wording change is one edit and a rerun."""
 import sys
@@ -116,7 +116,7 @@ def knowledge_graph(theme):
     cv.text(tx + tw / 2, 470, "another community", 13, anchor="middle")
     cv.label(tx + tw / 2, 488, "bridge, later", c["accent"], anchor="middle")
     tiers = (("Introductions", "Today", c["ok"], ["The founder's open problem meets", "the engineer who solved it."]),
-             ("Groups and calls", "Next", c["accent"], ["All three, invited together to a", "working group or a video call."]),
+             ("7-day pods", "Today", c["ok"], ["Members building on the same topic,", "invited together to a week-long pod."]),
              ("Across communities", "Later", c["muted"], ["An open problem meets the person", "who solved it somewhere else."]))
     for i, (title, when, color, rows) in enumerate(tiers):
         y = 182 + i * 104

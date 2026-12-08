@@ -84,7 +84,7 @@ def test_second_scan_accepts_a_clean_rewrite(env, monkeypatch):
     write_claude(env, sid="s1")
     run(force_batch=True)
     [d] = outbox()
-    assert "How: Rotate the leaked token" in d["contribute_context"]["proposals"][0]["object"]["new"]["description"]
+    assert "How: Rotate the leaked token" in d["contribute_context"]["post"]["body"]
 
 
 # ----------------------------------------------------------------------------- drafts
@@ -98,7 +98,8 @@ def test_draft_is_contribute_context_v1(env, fake):
     drafts = outbox()
     d = drafts[0]
     p = d["contribute_context"]
-    assert p["schema_version"] == 1 and p["kind"] == "contribute" and p["post"] is None
+    assert p["schema_version"] == 1 and p["kind"] == "contribute" and p["post"]["publication"] is False
+    assert p["post"]["body"].startswith("Project: Webhook delivery service\n")      # the card body (card-v4)
     assert p["scope"]["sharing_category"] == "solved" and len(p["scope"]["project_key"]) == 32
     prop = p["proposals"][0]
     assert prop["predicate"] == "SOLVED" and prop["object"]["new"]["type"] == "Question"

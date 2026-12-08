@@ -290,26 +290,33 @@ def write_marker(env, agent, sid, event="Stop", kind="turn", cwds=None, transcri
 
 # ----------------------------------------------------------------------------- fake model runner
 
+GOOD_LINKS = [{"role": "problem_topic", "type": "Topic", "label": "Webhook retry storms", "realised": True},
+              {"role": "used_tool", "type": "Technology", "label": "Redis", "realised": True}]
+
 GOOD_NOTE = {"session_kind": "interactive", "skip_reason": None,
              "project": {"name": "Webhook delivery service", "goal": "Reliable event delivery to partner endpoints."},
              "items": [
     {"category": "solved", "about": "member_work", "label": "Webhook retries with jitter",
      "context": "Part of a webhook delivery service that must not flood slow receivers.",
-     "what": "Retry storms sent duplicate deliveries when a receiver slowed down.",
+     "problem": "Retry storms sent duplicate deliveries when a receiver slowed down.",
+     "decision": None,
      "how": "Exponential backoff with jitter and an idempotency key per event.",
-     "status": "solved", "talk_to_me_if": "you run webhooks and see retry storms",
+     "outcome": "Duplicate deliveries stopped.", "outcome_kind": "observed", "caveat": "",
+     "status": "solved", "talk_to_me_if": "you run webhooks and see retry storms", "links": GOOD_LINKS,
      "public_url": None, "confidence": 0.9, "confidential_risk": "low", "evidence_turns": [1]}]}
 
 
 def good_batch(note_ids, label="Webhook retries with jitter", how="Exponential backoff with jitter stopped duplicate deliveries.",
                category="solved", predicate="SOLVED", object_type="Question", status="solved", url=None,
-               project="Webhook delivery service"):
-    """A card-v2 batch answer (P-1b context-card rerun, main 46f4450)."""
-    return {"drafts": [{"category": category, "predicate": predicate, "object_type": object_type, "label": label,
-                        "project": project,
+               project="Webhook delivery service", about="member_work", links=None, outcome="Duplicate deliveries stopped."):
+    """A card-v4 batch answer (the card-v2 webhook card of P-1b, main 46f4450, with the v4 fields)."""
+    return {"drafts": [{"category": category, "about": about, "predicate": predicate, "object_type": object_type,
+                        "label": label, "project": project,
                         "context": "Part of a webhook delivery service that must not flood slow receivers.",
-                        "what": "Retry storms sent duplicate deliveries when a receiver slowed down.",
-                        "how": how, "status": status, "talk_to_me_if": "you run webhooks and see retry storms",
+                        "problem": "Retry storms sent duplicate deliveries when a receiver slowed down.",
+                        "decision": None, "how": how, "outcome": outcome, "outcome_kind": "observed", "caveat": "",
+                        "status": status, "talk_to_me_if": "you run webhooks and see retry storms",
+                        "links": [dict(x) for x in (GOOD_LINKS if links is None else links)],
                         "public_url": url,
                         "evidence_summary": "A session fixed retry storms in a webhook sender.",
                         "note_ids": list(note_ids), "change": "new", "lang": "en"}], "dropped": []}
@@ -327,10 +334,12 @@ class FakeRunner:
     """Stands in for extract.call (every headless agent CLI). Records every prompt so tests can check what a model
     would have seen, and which runner (provider) saw it."""
 
-    def __init__(self, note=None, batch=None, fail: str | None = None, rewrite=None):
+    def __init__(self, note=None, batch=None, fail: str | None = None, rewrite=None, repair=None):
         self.prompts: list[tuple[str, str]] = []
         self.rewrite = rewrite       # callable(masked draft) -> draft
         self.rewrites = 0
+        self.repair = repair         # callable(card) -> repaired card (with "drop"); None: the notes do not show it
+        self.repairs = 0
         self.note = note or GOOD_NOTE
         self.batch = batch           # callable(note_ids) -> dict, or None for good_batch
         self.fail = fail
@@ -344,6 +353,10 @@ class FakeRunner:
         if "blocked by the on-device secret scanner" in prompt:
             self.rewrites += 1
             return self.rewrite(json.loads(prompt.split("\n")[-2])) if self.rewrite else good_batch(["x"])["drafts"][0]
+        if "\nREPAIR_NOTES:\n" in prompt:
+            self.repairs += 1
+            card = json.loads(prompt.rsplit("\nCARD:\n", 1)[1])
+            return self.repair(card) if self.repair else dict(card, drop=True)
         if "\nNOTES:\n" in prompt:
             ids = [n["note_id"] for n in json.loads(prompt.rsplit("\nNOTES:\n", 1)[1])]
             return self.batch(ids) if self.batch else good_batch(ids)

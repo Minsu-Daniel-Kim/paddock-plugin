@@ -30,8 +30,9 @@ line ("Want me to set up your Paddock profile from your recent projects? About 3
      `LOOKING_FOR` (Topic, Technology or Question, `status` `open`).
    - Future: `ASPIRES_TO` (Topic, Project or Question).
    Something the member offers others (mentoring, reviews, advice on a topic) is `CAN_HELP_WITH` that topic.
-   A `post` of one or two short paragraphs in the member's voice is optional. Links go in `evidence` (public `https`
-   only, `kind` `github` or `url`).
+   A `post` of one or two short paragraphs in the member's voice is optional. Every fact cites evidence with
+   `evidence_ids`: a public link (`source` `kind` `github` or `url`, `https` only) or, when there is no link, a one-line
+   summary of what the member told you, with no `source`.
 4. **Queue it.** Ask which channels should see it first if they have not said; add `--channels <slugs>` so the command
    prints the approve reference for exactly those:
 
@@ -41,12 +42,15 @@ paddock bootstrap queue --input - --channels <slug,slug> <<'JSON'
   {"predicate": "BUILT", "object": {"new": {"type": "Project", "label": "<generic name>",
                                             "description": "<one sentence>"}}, "evidence_ids": ["e1"]},
   {"predicate": "WORKED_AT", "object": {"new": {"type": "Organization", "label": "<organization>"}},
-   "valid": {"from": "2021-03", "to": "2024-01", "precision": "month"}},
-  {"predicate": "BUILDING", "object": {"new": {"type": "Project", "label": "<what now>"}}, "status": "active"},
-  {"predicate": "LOOKING_FOR", "object": {"new": {"type": "Topic", "label": "<what they look for>"}}, "status": "open"},
-  {"predicate": "ASPIRES_TO", "object": {"new": {"type": "Topic", "label": "<aim>"}}}],
+   "valid": {"from": "2021-03", "to": "2024-01", "precision": "month"}, "evidence_ids": ["e2"]},
+  {"predicate": "BUILDING", "object": {"new": {"type": "Project", "label": "<what now>"}}, "status": "active",
+   "evidence_ids": ["e2"]},
+  {"predicate": "LOOKING_FOR", "object": {"new": {"type": "Topic", "label": "<what they look for>"}}, "status": "open",
+   "evidence_ids": ["e2"]},
+  {"predicate": "ASPIRES_TO", "object": {"new": {"type": "Topic", "label": "<aim>"}}, "evidence_ids": ["e2"]}],
  "evidence": [{"evidence_id": "e1", "summary": "<what the link shows>",
-               "source": {"kind": "github", "ref": "https://github.com/<public repo>"}}],
+               "source": {"kind": "github", "ref": "https://github.com/<public repo>"}},
+              {"evidence_id": "e2", "summary": "<what the member told you, one line, in your words>"}],
  "post": {"body": "<optional short story in their voice>"}}
 JSON
 ```

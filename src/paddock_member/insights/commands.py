@@ -11,7 +11,9 @@
   again; (2) the full text, its channels and whether the other person approves it first are printed; (3) `--said` holds
   the member's own words (not empty, not a placeholder, no secret-looking value). Then the member's channels
   (`GET /v1/groups/mine`, for their IDs) and `POST /v1/contributions`: one `SOLVED -> {new: Topic}` proposal (the
-  label, the text as its description), sharing category `solved`, exactly those channels, `card_kind: insight`,
+  label only) citing evidence `e1` (the label), the text as the contribution's `post.body` (where the server's release
+  check and the card screen read it), sharing category `solved`, exactly those channels,
+  `card_kind: insight`,
   `insight_opportunity_id` (the conversation) and `counterpart_approval` (`required` with `--counterpart-content`:
   the other person approves in their inbox before Paddock's check; otherwise `not_required`). The words stay on this
   Mac. The draft keeps `counterpart_approval` (saved before the request): once `required`, a later `send` of the same
@@ -227,7 +229,9 @@ def cmd_send(args) -> int:
     body = {"schema_version": 1, "idempotency_key": key, "scope": {"sharing_category": "solved"},
             "kind": "contribute",
             "proposals": [{"proposal_id": "i1", "predicate": "SOLVED",
-                           "object": {"new": {"type": "Topic", "label": label, "description": text}}}],
+                           "object": {"new": {"type": "Topic", "label": label}}, "evidence_ids": ["e1"]}],
+            "evidence": [{"evidence_id": "e1", "summary": label}],
+            "post": {"body": text, "publication": False},
             "audience_group_ids": gids, "card_kind": "insight",
             "insight_opportunity_id": draft["conversation_id"], "counterpart_approval": approval}
     try:

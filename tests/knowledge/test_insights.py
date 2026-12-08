@@ -70,6 +70,10 @@ def test_CK_25_insight_draft_reads_on_this_mac_and_send_needs_said(world, capsys
     [p] = body["proposals"]
     assert (p["predicate"], p["object"]["new"]["type"], p["object"]["new"]["label"]) == \
         ("SOLVED", "Topic", "Retry caps for eval queues")
+    # CMAG-30 (client v0.2.5): the card text is the post body, the node keeps only its name, and the proposal cites e1
+    assert "description" not in p["object"]["new"] and p["evidence_ids"] == ["e1"]
+    assert body["evidence"] == [{"evidence_id": "e1", "summary": "Retry caps for eval queues"}]
+    assert body["post"]["publication"] is False and body["post"]["body"].startswith("Capping retries at three")
     sent = json.dumps([r["body"] for r in world.requests])
     assert "cap retries at three" not in sent and "ssh" not in sent and WORDS not in sent
 

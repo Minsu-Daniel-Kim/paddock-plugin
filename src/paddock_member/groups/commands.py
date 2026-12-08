@@ -28,7 +28,9 @@ that widen what others see need one, decided before the first request (`confirm.
   summary is shown and confirmed again.
 - `create` shows the sentence that the channel description is public to everyone who finds the channel, before asking.
 - `invite` (a link) prints the link, its expiry date and uses left, and one line saying the link is all the other
-  person needs.
+  person needs. `--for-gap` / `--for-question` name the open gap or question it is for (one use unless `--uses`);
+  `--note` adds a line the invited person reads, sent only with the member's words.
+- Client v0.2.5 (`magnetism.py`): `fit`, `admission start|reply|status|list|decide`, `settings`, `pulse`, `apply`.
 """
 
 from __future__ import annotations
@@ -414,6 +416,18 @@ def cmd_invite(args) -> int:
     if slug is None:
         return 2
     fields: dict = {}
+    if any(getattr(args, k, None) is not None for k in ("note", "for_gap", "for_question")):
+        from . import magnetism              # the client v0.2.5 invite context: signed in, strict words
+        if not magnetism.signed_in():
+            return 1
+        why = magnetism.strict_problem(args)
+        if why:
+            _p(why)
+            return 2
+    context, why = _invite_context(args)
+    if why:
+        _p(why)
+        return 2
     if args.handle is not None:
         handle = _handle(args.handle)
         if handle is None or args.uses is not None or args.days is not None:
@@ -426,13 +440,22 @@ def cmd_invite(args) -> int:
         if args.uses is not None and not 1 <= args.uses <= USES_MAX or args.days is not None and not 1 <= args.days <= DAYS_MAX:
             _p(f"--uses is 1-{USES_MAX} and --days is 1-{DAYS_MAX}. " + NOTHING_SENT)
             return 2
-        args.uses = USES_DEFAULT if args.uses is None else args.uses
+        # An invite for one gap or question is for one person unless the member says otherwise.
+        default_uses = 1 if (context.get("for_gap_id") or context.get("for_question_id")) else USES_DEFAULT
+        args.uses = default_uses if args.uses is None else args.uses
         args.days = DAYS_DEFAULT if args.days is None else args.days
         fields["max_uses"] = args.uses
         fields["expires_days"] = args.days
         shown = (f"Make an invite link for @{slug} ({args.days} days, {args.uses} uses). Anyone with the link joins "
                  "without approval. The link is shown only once, in this output.")
-    conf = Confirmation.open(args)
+    fields.update(context)
+    if context.get("for_gap_id"):
+        shown += f"\nThe invited person sees which open gap of the channel it is for ({context['for_gap_id']})."
+    if context.get("for_question_id"):
+        shown += f"\nThe invited person sees the topic of the question it is for ({context['for_question_id']})."
+    if context.get("note"):
+        shown += "\nThe invited person reads your note, in full:\n" + _quoted(context["note"])
+    conf = Confirmation.open(args, required=bool(context.get("note")))
     if conf is None:
         return 2
     with conf:
@@ -452,6 +475,31 @@ def cmd_invite(args) -> int:
             return 0
         _p("\n".join(invite_lines(link, data, args.uses, lambda: _invite_listing(api, slug))))
         return 0
+
+
+def _invite_context(args) -> tuple[dict, str | None]:  # noqa: ANN001
+    """The Mission 14 invite fields: `note` (the inviter's line, checked here; sent only with the member's
+    words), and at most one of `for_gap_id` / `for_question_id`. ({fields}, None) or ({}, why)."""
+    out: dict = {}
+    note = getattr(args, "note", None)
+    gap, question = getattr(args, "for_gap", None), getattr(args, "for_question", None)
+    if gap is not None and question is not None:
+        return {}, "Give at most one of --for-gap and --for-question. " + NOTHING_SENT
+    for value, key in ((gap, "for_gap_id"), (question, "for_question_id")):
+        if value is not None:
+            if not UUID.fullmatch(value.strip().lower()):
+                return {}, f"--{key[:-3].replace('_', '-')} takes an id (a UUID, as the inbox hint shows it). " \
+                           + NOTHING_SENT
+            out[key] = value.strip().lower()
+    if note is not None:
+        text, why = _text(note, NOTE_MAX, "--note")
+        if text is None:
+            return {}, f"{why} {NOTHING_SENT}"
+        from ..knowledge.commands import local_problems
+        if local_problems(text):
+            return {}, "Something in --note looks like a secret value. Nothing was sent. Leave it out and try again."
+        out["note"] = text
+    return out, None
 
 
 def _invite_listing(api, slug: str) -> dict:  # noqa: ANN001
@@ -861,8 +909,27 @@ def cmd_groups(args) -> int:
                 "leave": cmd_leave, "share-existing": cmd_share_existing, "sharing": cmd_sharing,
                 "create": cmd_create, "edit": cmd_edit, "invite": cmd_invite, "invites": cmd_invites,
                 "requests": cmd_requests, "approve": cmd_decide, "deny": cmd_decide, "remove": cmd_remove,
-                "role": cmd_role, "connect": cmd_connect, "points": _points, "profile": _profile}
+                "role": cmd_role, "connect": cmd_connect, "points": _points, "profile": _profile,
+                "fit": _fit, "admission": _magnetism("cmd_admission"), "settings": _magnetism("cmd_settings"),
+                "pulse": _magnetism("cmd_pulse"), "apply": _magnetism("cmd_apply")}
     return handlers[getattr(args, "groups_cmd", None)](args)
+
+
+def _fit(args) -> int:
+    slug = _need_slug(args.slug)
+    if slug is None:
+        return 2
+    from ..resonance import commands as resonance
+    return resonance.fit(args, slug)
+
+
+def _magnetism(name: str):  # noqa: ANN202
+    def run(args) -> int:
+        from . import magnetism
+        if not magnetism.signed_in():      # before any local record, terminal or Keychain read
+            return 1
+        return getattr(magnetism, name)(args)
+    return run
 
 
 def register(sub) -> None:
@@ -933,6 +1000,10 @@ def register(sub) -> None:
     p.add_argument("handle", nargs="?", metavar="@handle")
     p.add_argument("--uses", type=int)
     p.add_argument("--days", type=int)
+    p.add_argument("--note", help="optional: one line the invited person reads (up to 200 characters; needs the "
+                                  "member's words)")
+    p.add_argument("--for-gap", help="optional: the open gap of the channel this invite is for (default: one use)")
+    p.add_argument("--for-question", help="optional: the channel question this invite is for (default: one use)")
     p = gs.add_parser("invites", allow_abbrev=False, parents=write,
                       help="open invites; `revoke <id>` takes one back (admins)")
     p.add_argument("slug")
@@ -963,4 +1034,50 @@ def register(sub) -> None:
     p = gs.add_parser("profile", allow_abbrev=False, parents=write,
                       help="a channel's profile; (admins) `approve|reject <slug> <version>` decides a proposed version")
     p.add_argument("target", nargs="+", metavar="<slug> | approve <slug> <version> | reject <slug> <version>")
+    p = gs.add_parser("fit", allow_abbrev=False, parents=[fmt],
+                      help="what a listed channel offers next to your own cards, and a join note draft (sends nothing)")
+    p.add_argument("slug")
+    p = gs.add_parser("admission", allow_abbrev=False,
+                      help="ask to join with a short interview (start, reply, status); admins: list, decide")
+    asub = p.add_subparsers(dest="admission_cmd", metavar="<start|reply|status|list|decide>", required=True)
+    a = asub.add_parser("start", allow_abbrev=False, parents=write,
+                        help="start the interview (the claim becomes your first card if you are admitted)")
+    a.add_argument("slug")
+    a.add_argument("--claim", required=True, help="one line about your real work (up to 280 characters; your first "
+                                                  "card in the channel if you are admitted)")
+    a.add_argument("--note", help="optional: one line the admins read (up to 200 characters)")
+    a.add_argument("--share-profile", action="store_true", help="also show the admins your topic summary")
+    a.add_argument("--summary-digest", help="the summary_digest of the summary the member saw (request --preview)")
+    a.add_argument("--bootstrap-summary", help="optional: your profile summary (up to 1200 characters)")
+    a.add_argument("--ref", action="append", help="optional: a public link to your work (up to 3; never opened)")
+    a = asub.add_parser("reply", allow_abbrev=False, parents=write, help="answer the waiting interview question")
+    a.add_argument("slug")
+    a.add_argument("interview_id", nargs="?", help="default: the interview started on this Mac")
+    a.add_argument("--answer", required=True, help="the member's answer, from their real work (up to 1200 characters)")
+    a = asub.add_parser("status", allow_abbrev=False, parents=[fmt],
+                        help="where the interview stands, and the waiting question (to resume)")
+    a.add_argument("slug")
+    a.add_argument("interview_id", nargs="?", help="default: the interview started on this Mac")
+    a = asub.add_parser("list", allow_abbrev=False, parents=[fmt], help="(admins) interviews to review, held or admitted")
+    a.add_argument("slug")
+    a.add_argument("--state", choices=["review", "held", "admitted"], default="review")
+    a = asub.add_parser("decide", allow_abbrev=False, parents=write,
+                        help="(admins) approve or deny an applicant, or revoke an automatic admission")
+    a.add_argument("slug")
+    a.add_argument("interview_id")
+    a.add_argument("decision", choices=["approve", "deny", "revoke"])
+    p = gs.add_parser("settings", allow_abbrev=False, parents=write,
+                      help="(admins) whether members can invite, and the interview for people who ask to join")
+    p.add_argument("slug")
+    p.add_argument("--members-can-invite", choices=["on", "off"])
+    p.add_argument("--interview", choices=["auto", "admin", "off"])
+    p = gs.add_parser("pulse", allow_abbrev=False, parents=write, help="the channel's weekly Frontier Pulse: on or off")
+    p.add_argument("slug")
+    p.add_argument("state", choices=["on", "off"])
+    p = gs.add_parser("apply", allow_abbrev=False, parents=write,
+                      help="answer a listed channel's open question or need as a way in (Answer-as-Application)")
+    p.add_argument("slug")
+    p.add_argument("--gap", required=True, help="the open frontier's gap id (from `channels fit` or `radar`)")
+    p.add_argument("--answer", help="the member's answer, from their real work (up to 2000 characters)")
+    p.add_argument("--card", help="an answer card already sent (to apply with it once it is checked)")
     g.set_defaults(func=cmd_groups)

@@ -2,6 +2,7 @@
 skill-creator layout: SKILL.md routes each kind of request to a reference file, and every command the skill names
 exists in the CLI. The skill is English only, with one short description and one rules block."""
 import argparse
+import json
 import pathlib
 import re
 
@@ -12,7 +13,9 @@ REFERENCES = {"contribute": {"contribute"}, "bootstrap": {"bootstrap", "outbox"}
               "me": {"me", "retract", "doctor", "login", "logout", "whoami", "devices", "profile", "uninstall"},
               "settings": {"settings", "folders", "card-types", "setup"}, "inbox": {"inbox", "contact"},
               "channels": {"channels"}, "channels-profile": {"channels"}, "ask": {"ask", "cards"}, "questions": {"questions"},
-              "insights": {"insights", "inbox"}, "account": {"account", "whoami"}}
+              "insights": {"insights", "inbox"}, "account": {"account", "whoami"},
+              "resonance": {"radar", "channels", "config", "outbox"}, "admission": {"channels"},
+              "together": {"field-notes", "pods"}}
 # `paddock <command>` in inline code, or at the start of a line in a code block (M4-16: plain `paddock`, no placeholder)
 # (commands and subcommands may hold a hyphen: `paddock card-types`, `paddock channels share-existing`)
 COMMAND = re.compile(r"(?:`|^)paddock[ \t]+([a-z][a-z-]*)(?:[ \t]+([a-z][a-z-]*))?", re.M)
@@ -45,7 +48,8 @@ def test_paddock_skill_routes_and_references_real_commands():
     assert "name: paddock" in front and "description:" in front
     description = re.search(r"^description: (.+)$", front, re.M).group(1)
     assert re.search(r'"[A-Za-z][^"]+"', description) and "Also in any language the member uses" in description
-    assert not HANGUL.search(text) and len(description) <= 600            # English-first, one short trigger list
+    # English-first; the Agent Skills specification caps a description at 1024 characters (agentskills.io/specification)
+    assert not HANGUL.search(text) and len(json.loads(description)) <= 1024
     assert sorted(p.stem for p in (skill / "references").iterdir()) == sorted(REFERENCES)
     _commands(text, top, "SKILL.md")
     for ref, expected in REFERENCES.items():

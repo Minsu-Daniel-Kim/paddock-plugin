@@ -8,7 +8,7 @@
     {
       "name": "paddock",
       "source": "./plugins/paddock",
-      "description": "Paddock: hooks that leave session markers for the local collector and check your Paddock inbox with one short request to the Paddock server at session start and on your messages (no model call), and the paddock skill",
+      "description": "Paddock: hooks that leave session markers for the local collector and check your Paddock inbox with one short request to the Paddock server at session start and on your messages, and at session start your channels' resonance index at most once a day (no model call; nothing from your sessions is sent), and the paddock skill",
       "license": "Apache-2.0"
     }
   ]

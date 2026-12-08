@@ -201,6 +201,27 @@ def scan_text(text: str) -> list[str]:
     return sorted(set(scan(text)) | set(_server_rules(text)))
 
 
+def redact_text(text: str) -> str:
+    """`text` with every part either list matches replaced: `redact` first, then each server rule's whole match (and
+    each high-entropy token the server rules flag) becomes `[REDACTED:<rule>]`, repeated until nothing changes (at
+    most three passes). Used where text goes back to a model (the collector's repair and rewrite requests); the caller
+    still runs `scan_text` on the result and drops the text on any remaining hit."""
+    if not text:
+        return text
+    for _ in range(3):
+        before = text
+        text, _found = redact(text)
+        for name, pattern in _SERVER_RULES:
+            text = pattern.sub(f"[REDACTED:{name}]", text)
+
+        def _ent(m: "re.Match[str]") -> str:
+            return "[REDACTED:high_entropy]" if _server_high_entropy(m.group(0)) else m.group(0)
+        text = _ENTROPY_CANDIDATE.sub(_ent, text)
+        if text == before:
+            break
+    return text
+
+
 def string_values(value) -> Iterator[str]:  # noqa: ANN001
     """Every string anywhere in a body (free text, IDs, enums, references, status, dates): all of it is caller-supplied
     or derived from caller input, and all of it leaves this Mac."""

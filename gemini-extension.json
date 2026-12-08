@@ -1,7 +1,7 @@
 {
   "name": "paddock",
-  "version": "0.2.4",
-  "description": "Paddock: usage switches, and the SessionStart and BeforeAgent hooks: the session-start marker for the local collector, and a check of your Paddock inbox with one short request to the Paddock server (no model call; nothing from your sessions is sent).",
+  "version": "0.2.5",
+  "description": "Paddock: usage switches, and the SessionStart and BeforeAgent hooks: the session-start marker for the local collector, and a check of your Paddock inbox with one short request to the Paddock server, and at session start your channels' resonance index at most once a day (no model call; nothing from your sessions is sent).",
   "settings": [
     {
       "name": "Paddock: collect automatically",

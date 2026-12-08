@@ -3,6 +3,7 @@
 One file per draft, `~/.paddock/outbox/<draft_id>.json` (600), written atomically. A draft is
 
     {"schema": 1, "draft_id", "created_at", "origin": "collector" | "request", "source_agent",
+     "owner": null | {"token_fp", "member_id"} (the login recorded in `account.json` when the draft was made),
      "project_key", "source_cwds": [...], "sharing_category", "summary": <one member-facing text>,
      "contribute_context": <the exact body that is sent>, "state", "reason",
      "approval": null | {"content_hash", "api_origin", "member_id", "token_fp", "approved_at", "by"},
@@ -81,8 +82,10 @@ def _path(draft_id: str) -> str:
 def new_draft(payload: dict, *, origin: str, source_agent: str, summary: str, project_key: str | None,
               source_cwds: list[str], now: float | None = None) -> dict:
     now = time.time() if now is None else now
+    from ..inbox.store import current_account
     return {
         "schema": 1,
+        "owner": current_account(),     # the login recorded when it was made: {token_fp, member_id} or None
         "draft_id": payload["idempotency_key"].replace("-", "")[:10],
         "created_at": now,
         "origin": origin,

@@ -52,6 +52,9 @@ MAX_SESSIONS = 50
 MAX_FACTS = 20
 MAX_ACTIONS = 10
 MAX_QUOTES = 10
+# A field note approval carries the whole note (its title and up to 6 sections x 5 statements):
+# every quote is kept, so the member approves only what they could read in full.
+QUOTES_BY_KIND = {"field_note_approval": 31}
 QUOTED_BY = ("group_admin", "member", "requester", "sender", "author", "asker", "answerer", "community_manager")
 _SOURCE_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 STATUSES = ("new", "seen", "answered")
@@ -216,7 +219,8 @@ def normalize_item(raw: object) -> dict | None:
             "title": clean(raw.get("title"), LIMITS["title"]),
             "body": clean(raw.get("body"), LIMITS["body"], multiline=True),
             "facts": facts[:MAX_FACTS], "actions": actions[:MAX_ACTIONS],
-            "respondable": raw.get("respondable") is True, "quoted": quoted[:MAX_QUOTES]}
+            "respondable": raw.get("respondable") is True,
+            "quoted": quoted[:QUOTES_BY_KIND.get(kind, MAX_QUOTES)]}
 
 
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")

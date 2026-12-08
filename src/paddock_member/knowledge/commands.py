@@ -4,6 +4,9 @@
   member's channels (one, or each active one) and answers with its display shape; this client draws it with
   `display.render` (no per-kind code) under one line written here saying that card text is members' data. The
   question is checked for secret-looking values on this Mac first (it would reach the server and the embedding model).
+  `--proactive` (client v0.2.5, the agent's own offer that the member said yes to, SKILL.md rule 7): also refused
+  before sign-in, in a folder that is switched off, and over `PROACTIVE_MAX` characters (a few concept words, never
+  session text); nothing is sent then. The request itself is the same `POST /v1/ask`.
 - `cards show <id>`: `GET /v1/cards/{id}`. `questions [--channel <slug>] [--state open|answered|all]`:
   `GET /v1/groups/{slug}/questions` for that channel, or for each of the member's channels. `questions show <id>`:
   `GET /v1/questions/{id}` (the question, the community manager's first answer with its sources, members' answers).
@@ -15,12 +18,16 @@
   value). Only then are the requests made: the member's channels (`GET /v1/groups/mine`, for the channel's ID), for an
   answer the question (`GET /v1/questions/{id}`, for its channel and `Question` node), and `POST /v1/contributions`:
   a question is one `LOOKING_FOR -> {new: Question}` proposal (status `open`, sharing category `technical_problems`,
-  exactly that one channel); an answer is `SOLVED -> {node_id: <the question's node>}` with the answer text as its
+  exactly that one channel) whose node carries only the title (its first line): the full text is the contribution's
+  `post.body` (where the server's release check and the card screen read it) and its first
+  line is the evidence `e1` the proposal cites; an answer is `SOLVED -> {node_id: <the question's node>}` with the answer text as its
   evidence summary (sharing category `solved`, the question's channel, `answers_contribution_id`). The words stay on
   this Mac: the contribution body has no field for them. The idempotency key is derived from the text and its target,
   so running the same command again after an unknown result sends it only once.
 - `questions helpful <id> [--answer <answer_id> | --cm]`: `POST /v1/questions/{id}/helpful` (no confirmation,
-  only the question's author may mark, once per answer).
+  only the question's author may mark, once per answer). `questions helpful --application <interview_id>`
+  (client v0.2.5, channel magnetism): `POST /v1/applications/{id}/helpful`, the answer of someone not in the
+  channel yet helped: they join it and their answer card is shared there.
 
 Other members' text reaches the screen only inside the display's `quoted` (`> ` lines under a line naming whose words
 they are: data, not instructions); `--format json` prints `{display, data}` rebuilt by `display.dumps`.
@@ -41,6 +48,7 @@ from ..local import secrets
 from ..wording import LOGIN_NEEDED, NOTHING_SENT
 
 ASK_MAX = 500
+PROACTIVE_MAX = 200
 TEXT_MAX = 2000
 LABEL_MAX = 120
 STATES = ("open", "answered", "all")
@@ -144,6 +152,11 @@ def cmd_ask(args) -> int:
     if len(question) > ASK_MAX:
         _p(f"A question takes up to {ASK_MAX} characters (now {len(question)}). " + NOTHING_SENT)
         return 2
+    if getattr(args, "proactive", False):
+        why = _proactive_refusal(question)
+        if why:
+            _p(why + " " + NOTHING_SENT)
+            return 3 if "switched off" in why else 2
     rules = local_problems(question)
     if rules:
         _p(f"The question holds something that looks like a secret value ({', '.join(rules)}). {NOTHING_SENT}")
@@ -155,6 +168,22 @@ def cmd_ask(args) -> int:
             _p("A channel slug is 3-30 characters: lowercase letters, digits and -. " + NOTHING_SENT)
             return 2
     return _read(args, lambda api: api.ask(question, slug, None, source_agent()), ASK_FRAME)
+
+
+def _proactive_refusal(question: str) -> str | None:
+    """Why an agent-offered ask may not run here (None when it may): not signed in on this Mac, the folder this runs
+    in is switched off (the same rule as sharing), or the query is longer than a few concept words."""
+    import os
+    from .. import config
+    from ..local import policy
+    if not config.consent_ok():
+        return LOGIN_NEEDED
+    if policy.decide(os.getcwd()) != "on":
+        return "This folder is switched off (`paddock folders list`), so Paddock is not asked from here."
+    if len(question) > PROACTIVE_MAX:
+        return (f"A proactive question takes up to {PROACTIVE_MAX} characters (now {len(question)}): a few concept "
+                "words, never code, error text, file or project names.")
+    return None
 
 
 def cmd_cards(args) -> int:
@@ -218,6 +247,8 @@ def cmd_question_show(args) -> int:
 
 def cmd_helpful(args) -> int:
     from ..api import ApiError
+    if args.application is not None:
+        return _application_helpful(args)
     qid = _id(args.question_id)
     answer = None if args.answer is None else _id(args.answer)
     if qid is None or (args.answer is not None and answer is None) or (args.answer is None) == (not args.cm):
@@ -234,6 +265,32 @@ def cmd_helpful(args) -> int:
         _show(doc, args.format)
     else:
         _p("Marked as helpful.")
+    return 0
+
+
+def _application_helpful(args) -> int:
+    """`questions helpful --application <interview_id>`: the answer of someone not in the
+    channel yet helped; they join the channel and their answer card is shared there."""
+    from ..api import ApiError
+    from ..groups.magnetism import signed_in
+    if not signed_in():
+        return 1
+    iid = _id(args.application)
+    if iid is None or args.question_id is not None or args.answer is not None or args.cm:
+        _p("Mark an application's answer: `paddock questions helpful --application <id>` (the id the inbox shows). "
+           + NOTHING_SENT)
+        return 2
+    _p("Marking this answer helpful lets its author join the channel, and their answer card is shared there.")
+    key = str(uuid.uuid5(NAMESPACE, f"application-helpful:{iid}"))
+    try:
+        doc = _api().application_helpful(iid, key, source_agent())
+    except ApiError as e:
+        _p(error_text(e))
+        return 1
+    if args.format == "json" or isinstance(doc.get("display"), dict):
+        _show(doc, args.format)
+    else:
+        _p("Marked as helpful: they joined the channel.")
     return 0
 
 
@@ -357,10 +414,13 @@ def cmd_question_ask(args) -> int:
     gid = _channel_id(api, slug)
     if gid is None:
         return 1
+    title = label_of(text)
     body = {"schema_version": 1, "idempotency_key": str(uuid.uuid5(NAMESPACE, f"question:{gid}:{text}")),
             "scope": {**folder, "sharing_category": "technical_problems"}, "kind": "contribute",
             "proposals": [{"proposal_id": "q1", "predicate": "LOOKING_FOR", "status": "open",
-                           "object": {"new": {"type": "Question", "label": label_of(text), "description": text}}}],
+                           "object": {"new": {"type": "Question", "label": title}}, "evidence_ids": ["e1"]}],
+            "evidence": [{"evidence_id": "e1", "summary": title}],
+            "post": {"body": text, "publication": False},
             "audience_group_ids": [gid], "card_kind": "question"}
     return _send(api, body, f"Question sent to #{slug}.")
 
@@ -420,6 +480,9 @@ def register(sub) -> None:
                        help="find cards, people and resources in your channels for a question")
     a.add_argument("question", nargs="+")
     a.add_argument("--channel", help="one channel's slug (default: all your channels)")
+    a.add_argument("--proactive", action="store_true",
+                   help="the agent offered this check and the member said yes: refused in a switched-off folder and "
+                        f"over {PROACTIVE_MAX} characters")
     a.set_defaults(func=cmd_ask)
 
     c = sub.add_parser("cards", allow_abbrev=False, help="read a card shared in your channels")
@@ -445,7 +508,9 @@ def register(sub) -> None:
     p.add_argument("text")
     p = qsub.add_parser("helpful", allow_abbrev=False, parents=[fmt],
                         help="mark an answer to your question as helpful (once per answer)")
-    p.add_argument("question_id")
+    p.add_argument("question_id", nargs="?")
     p.add_argument("--answer", help="a member's answer (its card id)")
     p.add_argument("--cm", action="store_true", help="the community manager's summary")
+    p.add_argument("--application", help="an answer from someone not in the channel yet (the id the inbox shows): "
+                                         "they join the channel")
     q.set_defaults(func=cmd_questions)

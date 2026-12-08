@@ -151,4 +151,4 @@ def session_start_message(pending: int, quarantined: int = 0, now: float | None 
 
 def dumps(s: dict) -> str:
     return json.dumps({k: s.get(k) for k in (*NAMES, "first_review_done")} | {"mode": mode(s)}
-                      | {"inbox_preview": member_config.inbox_preview()}, indent=2)
+                      | {"inbox_preview": member_config.inbox_preview(), "whisper": member_config.whisper()}, indent=2)

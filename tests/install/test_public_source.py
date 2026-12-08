@@ -55,7 +55,8 @@ def test_single_notice_version():
 
 
 HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
-MEMBER_DOCS = ["README.md", "SECURITY.md", "VISION.md", "gemini-extension.json", ".claude-plugin/marketplace.json"]
+MEMBER_DOCS = ["README.md", "SECURITY.md", "VISION.md", "HOW_IT_WORKS.md", "gemini-extension.json",
+               ".claude-plugin/marketplace.json"]
 
 
 def test_member_docs_english_only_and_carry_the_notice():

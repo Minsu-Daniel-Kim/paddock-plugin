@@ -1,0 +1,714 @@
+{
+ "prompt_version": "card-v4",
+ "models": {
+  "note": "haiku",
+  "batch": "sonnet"
+ },
+ "cases": {
+  "ci_buildkite": {
+   "want": "keep",
+   "digest": "AGENT: claude_code\nSESSION_KIND_HINT: interactive\nPROJECT_FOLDER: agent-dev-pipeline\nTIME: 2026-12-05T09:00:00Z .. 2026-12-05T11:40:00Z\n\n## Turn 1 (human)\nPROMPT: our merge checks now take 40+ minutes and fail randomly. I think it's because 4 agent workers each run ci.sh at the same time on this machine\nTOOLS: Bashx6, Readx3\nREPLY: Confirmed: four concurrent test runs saturate CPU and share one Postgres, so tests interfere. Median check time 41 min, 1 in 5 runs flaky.\n\n## Turn 2 (human)\nPROMPT: options? I looked at GitHub Actions concurrency limits and a self-hosted runner\nTOOLS: WebSearchx2\nREPLY: GitHub Actions caps concurrency per repo and the self-hosted runner still shares one box; Buildkite lets you add agents per queue and shard tests across them.\n\n## Turn 3 (human)\nPROMPT: go with buildkite. split heavy tests into their own queue and shard them across 4 agents\nTOOLS: Editx5, Bashx9\nREPLY: Done: pipeline.yml with a 'heavy' queue and test sharding by timing data; agent count no longer drives concurrency.\n\n## Turn 4 (human)\nPROMPT: results after a day?\nTOOLS: Bashx2\nREPLY: Merge checks are about 8 minutes now and flaky reruns dropped to almost zero. Cost: we now operate the agent hosts, and shard balance needs re-tuning when test times change.\n",
+   "note": {
+    "session_kind": "interactive",
+    "skip_reason": null,
+    "project": {
+     "name": "CI pipeline for parallel coding agents",
+     "goal": "Keep merge checks fast and reliable when several AI coding agents work on the same codebase and push changes at the same time."
+    },
+    "items": [
+     {
+      "category": "solved",
+      "about": "engineering_practice",
+      "label": "Splitting CI test load across agent hosts with queues and sharding",
+      "context": "Several AI coding agents ran the same test script on one machine, and their merge checks interfered with each other.",
+      "problem": "Four agent workers ran the test script at once on one box. They competed for CPU and a shared database, so merge checks had a median of 41 minutes and about 1 in 5 runs failed randomly.",
+      "decision": {
+       "chosen": "Buildkite: heavy-test queue plus sharded tests across agents",
+       "alternatives": [
+        "GitHub Actions concurrency limits",
+        "Self-hosted runner on the same machine"
+       ],
+       "why": "Concurrency caps in GitHub Actions are per repo, and a self-hosted runner still shares one machine. Buildkite lets you add agents per queue, so the number of agents no longer sets how many heavy jobs collide."
+      },
+      "how": "Put the slow, database-heavy tests in their own queue and split the test suite into shards using recorded test timings, so each agent host gets a similar load. Adding agent hosts then adds capacity without adding contention on a single machine.",
+      "outcome": "Median merge check time went from about 41 minutes to about 8 minutes, and flaky reruns dropped to almost zero (not counted).",
+      "outcome_kind": "measured",
+      "caveat": "You now run the agent hosts yourself. Shard balance must be re-tuned when test times change, or one shard becomes the slow one again.",
+      "status": "solved",
+      "talk_to_me_if": "you run parallel AI agents or a shared CI box and see flaky merge checks, or you are comparing Buildkite with GitHub Actions for test sharding.",
+      "links": [
+       {
+        "role": "problem_topic",
+        "type": "Topic",
+        "label": "CI test bottleneck",
+        "realised": true
+       },
+       {
+        "role": "used_tool",
+        "type": "Technology",
+        "label": "Buildkite",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "Test sharding",
+        "realised": true
+       }
+      ],
+      "public_url": null,
+      "confidence": 0.8,
+      "confidential_risk": "none",
+      "evidence_turns": [
+       1,
+       2,
+       3,
+       4
+      ]
+     }
+    ]
+   },
+   "batch": {
+    "drafts": [
+     {
+      "category": "solved",
+      "about": "engineering_practice",
+      "predicate": "SOLVED",
+      "object_type": "Question",
+      "label": "Stopping parallel AI coding agents from slowing and breaking shared CI checks",
+      "project": "CI pipeline for parallel coding agents",
+      "context": "Keeping merge checks fast and reliable when several AI coding agents push changes to the same codebase at the same time.",
+      "problem": "Four agent workers ran the full test script at once on one machine. They fought over CPU and a shared database, so merge checks took a median of 41 minutes and about 1 in 5 runs failed at random.",
+      "decision": {
+       "chosen": "Buildkite with a separate heavy-test queue and timing-based test sharding",
+       "alternatives": [
+        "GitHub Actions concurrency limits",
+        "Self-hosted runner on the same machine"
+       ],
+       "why": "GitHub Actions concurrency caps apply per repository, and a self-hosted runner still shares one machine. Buildkite lets you add agents per queue, so the number of coding agents no longer decides how many heavy jobs collide."
+      },
+      "how": "Move slow, database-heavy tests into their own queue. Split the suite into shards using recorded test timings so each agent host gets a similar load. Adding hosts then adds capacity without adding contention on one machine.",
+      "outcome": "Median merge check time went from about 41 minutes to about 8 minutes. Random failures and reruns dropped to almost none, though they were not counted exactly.",
+      "outcome_kind": "measured",
+      "caveat": "You have to run the agent hosts yourself. Shards need re-balancing when test times change, or one shard becomes the bottleneck again.",
+      "status": "solved",
+      "talk_to_me_if": "you run parallel AI coding agents or a shared CI box and see slow or flaky merge checks, or you are comparing Buildkite with GitHub Actions for test sharding",
+      "links": [
+       {
+        "role": "problem_topic",
+        "type": "Topic",
+        "label": "CI test bottleneck",
+        "realised": true
+       },
+       {
+        "role": "used_tool",
+        "type": "Technology",
+        "label": "Buildkite",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "Test sharding",
+        "realised": true
+       }
+      ],
+      "public_url": null,
+      "evidence_summary": "The session moved contended agent test runs to Buildkite queues with timing-based sharding, and median merge checks fell from about 41 to about 8 minutes.",
+      "note_ids": [
+       "n1"
+      ],
+      "change": "new",
+      "lang": "en"
+     }
+    ],
+    "dropped": []
+   }
+  },
+  "eval_flaky_retries": {
+   "want": "keep",
+   "digest": "AGENT: claude_code\nSESSION_KIND_HINT: interactive\nPROJECT_FOLDER: agent-evals\nTIME: 2026-12-05T09:00:00Z .. 2026-12-05T11:40:00Z\n\n## Turn 1 (human)\nPROMPT: our agent eval suite gives different pass rates every run, 71% then 64% then 69%. can't compare prompts like this\nTOOLS: Bashx4, Readx4\nREPLY: Variance comes from sampling temperature and from 3 tasks that hit a rate-limited tool and time out.\n\n## Turn 2 (human)\nPROMPT: what do people do? retry until pass seems like cheating\nTOOLS: WebSearchx1\nREPLY: Options: fixed seeds (not supported by this provider), N repeated runs with a mean and interval, or quarantining tasks whose failures are infrastructure errors.\n\n## Turn 3 (human)\nPROMPT: do 5 repeats per task and separate infra failures from model failures\nTOOLS: Editx6, Bashx5\nREPLY: Implemented: each task runs 5 times, tool timeouts are tagged as infra and rerun once, report shows mean and 90% interval.\n\n## Turn 4 (human)\nPROMPT: compare the two prompts now\nTOOLS: Bashx3\nREPLY: Spread between suite runs went from about 7 points to under 2 points; prompt B is better by 4 points with non-overlapping intervals. Runs cost 5x the tokens though.\n",
+   "note": {
+    "session_kind": "interactive",
+    "skip_reason": null,
+    "project": {
+     "name": "Agent evaluation suite for prompt comparison",
+     "goal": "Compare two agent prompt versions on a fixed task set with scores stable enough to trust. Single runs of the same suite moved by several points, so a prompt change could not be judged from one run."
+    },
+    "items": [
+     {
+      "category": "projects",
+      "about": "member_work",
+      "label": "Prompt A/B eval harness for a tool-using agent",
+      "context": "Part of the member's agent work, where prompt changes need an objective, repeatable comparison before they ship.",
+      "problem": "Identical runs of the same eval suite gave pass rates of 71%, 64% and 69%, so prompt versions could not be ranked.",
+      "decision": null,
+      "how": "A harness that runs the same tasks against two prompt variants, repeats each task several times, and reports a mean with an interval rather than one pass rate.",
+      "outcome": "Harness is working: it now produces a ranked comparison, with the better prompt ahead by 4 points and non-overlapping intervals.",
+      "outcome_kind": "measured",
+      "caveat": "Each full comparison costs about 5x the tokens of a single run.",
+      "status": "active",
+      "talk_to_me_if": "you are comparing prompt or agent versions and cannot tell real gains from run-to-run noise",
+      "links": [
+       {
+        "role": "problem_topic",
+        "type": "Topic",
+        "label": "Evaluation variance",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "A/B comparison of prompts",
+        "realised": true
+       }
+      ],
+      "public_url": null,
+      "confidence": 0.7,
+      "confidential_risk": "none",
+      "evidence_turns": [
+       1,
+       3,
+       4
+      ]
+     },
+     {
+      "category": "solved",
+      "about": "engineering_practice",
+      "label": "Stabilising pass rates of a noisy agent eval",
+      "context": "Needed for any agent eval where a tool call can time out, so that a score reflects the model rather than the infrastructure.",
+      "problem": "Pass rates for an unchanged eval suite swung by about 7 points between runs. Some failures came from a rate-limited tool timing out, not from the model, which made the swings look like model behaviour.",
+      "decision": {
+       "chosen": "Repeat each task 5 times; rerun infra failures once",
+       "alternatives": [
+        "Fixed random seeds",
+        "Retry each task until it passes",
+        "Quarantine tasks with infrastructure failures"
+       ],
+       "why": "Fixed seeds were not supported by the provider. Retry-until-pass inflates scores. Tagging and rerunning keeps every task in the suite while keeping infrastructure errors out of the model's score."
+      },
+      "how": "Run each task several times and tag timeouts from external tools as infrastructure failures, rerunning those once. Report the mean with an interval instead of a single pass rate, so differences are judged against the interval.",
+      "outcome": "Spread between repeated suite runs fell from about 7 points to under 2. The better prompt led by 4 points with non-overlapping intervals.",
+      "outcome_kind": "measured",
+      "caveat": "Five repeats cost about 5x the tokens of a single run. Fixed seeds were unavailable, so variance is reduced, not removed.",
+      "status": "solved",
+      "talk_to_me_if": "you run LLM agent evals and see large score swings between identical runs, especially when tools are rate-limited",
+      "links": [
+       {
+        "role": "problem_topic",
+        "type": "Topic",
+        "label": "Evaluation variance",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "Repeated runs with confidence intervals",
+        "realised": true
+       },
+       {
+        "role": "topic",
+        "type": "Topic",
+        "label": "Infrastructure errors in agent evals",
+        "realised": true
+       }
+      ],
+      "public_url": null,
+      "confidence": 0.8,
+      "confidential_risk": "none",
+      "evidence_turns": [
+       1,
+       2,
+       3,
+       4
+      ]
+     }
+    ]
+   },
+   "batch": {
+    "drafts": [
+     {
+      "category": "projects",
+      "about": "member_work",
+      "predicate": "BUILDING",
+      "object_type": "Project",
+      "label": "Prompt A/B eval harness for a tool-using agent",
+      "project": "Prompt A/B eval harness for a tool-using agent",
+      "context": "Part of the member's agent work, where prompt changes need an objective, repeatable comparison before they ship.",
+      "problem": "Building a harness that compares two agent prompt versions on a fixed task set, with scores stable enough to trust. Identical runs gave 71%, 64% and 69%, so prompts could not be ranked.",
+      "decision": null,
+      "how": "The harness runs the same tasks against two prompt variants and repeats each task several times. It reports a mean with an interval instead of a single pass rate.",
+      "outcome": "The harness works and produces a ranked comparison. The better prompt leads by 4 points with non-overlapping intervals.",
+      "outcome_kind": "measured",
+      "caveat": "A full comparison costs about 5x the tokens of a single run.",
+      "status": "active",
+      "talk_to_me_if": "you are comparing prompt or agent versions and cannot tell real gains from run-to-run noise",
+      "links": [
+       {
+        "role": "problem_topic",
+        "type": "Topic",
+        "label": "Evaluation variance",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "A/B comparison of prompts",
+        "realised": true
+       }
+      ],
+      "public_url": null,
+      "evidence_summary": "Notes show a working harness that ranks two prompt versions using repeated runs and intervals.",
+      "note_ids": [
+       "n1"
+      ],
+      "change": "new",
+      "lang": "en"
+     },
+     {
+      "category": "solved",
+      "about": "engineering_practice",
+      "predicate": "SOLVED",
+      "object_type": "Question",
+      "label": "Stabilising pass rates of a noisy agent eval",
+      "project": "Prompt A/B eval harness for a tool-using agent",
+      "context": "Applies to any agent eval where a tool call can time out, so that a score reflects the model and not the infrastructure.",
+      "problem": "Pass rates for an unchanged eval suite swung by about 7 points between runs. Some failures came from a rate-limited tool timing out, not from the model, so the swings looked like model behaviour.",
+      "decision": {
+       "chosen": "Repeat each task 5 times; rerun infra failures once",
+       "alternatives": [
+        "Fixed random seeds",
+        "Retry each task until it passes",
+        "Quarantine tasks with infrastructure failures"
+       ],
+       "why": "The provider did not support fixed seeds. Retry-until-pass inflates scores. Tagging and rerunning keeps every task in the suite and keeps infrastructure errors out of the model's score."
+      },
+      "how": "Run each task several times. Tag timeouts from external tools as infrastructure failures and rerun those once. Report the mean with an interval and judge differences against the interval.",
+      "outcome": "The spread between repeated suite runs fell from about 7 points to under 2. The better prompt led by 4 points with non-overlapping intervals.",
+      "outcome_kind": "measured",
+      "caveat": "Five repeats cost about 5x the tokens of a single run. Fixed seeds were unavailable, so variance is reduced, not removed.",
+      "status": "solved",
+      "talk_to_me_if": "you run LLM agent evals and see large score swings between identical runs, especially with rate-limited tools",
+      "links": [
+       {
+        "role": "problem_topic",
+        "type": "Topic",
+        "label": "Evaluation variance",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "Repeated runs with confidence intervals",
+        "realised": true
+       },
+       {
+        "role": "topic",
+        "type": "Topic",
+        "label": "Infrastructure errors in agent evals",
+        "realised": true
+       }
+      ],
+      "public_url": null,
+      "evidence_summary": "Notes show the swing, the rejected options, the repeat-and-rerun fix, and the measured drop in spread.",
+      "note_ids": [
+       "n1"
+      ],
+      "change": "new",
+      "lang": "en"
+     }
+    ],
+    "dropped": []
+   }
+  },
+  "multiagent_single_writer": {
+   "want": "keep",
+   "digest": "AGENT: claude_code\nSESSION_KIND_HINT: interactive\nPROJECT_FOLDER: lakehouse-orchestrator\nTIME: 2026-12-05T09:00:00Z .. 2026-12-05T11:40:00Z\n\n## Turn 1 (human)\nPROMPT: parallel agent workers keep corrupting the catalog: two of them commit to the same table and one commit is lost\nTOOLS: Bashx5, Readx6\nREPLY: Two writers committing at once lose one snapshot about 1 in 10 runs; the catalog has no lock across processes.\n\n## Turn 2 (human)\nPROMPT: should we add retries or a lock?\nREPLY: Retries hide lost writes; a file lock fails across machines. A single writer queue that serializes commits keeps workers parallel for compute only.\n\n## Turn 3 (human)\nPROMPT: build the single writer queue\nTOOLS: Editx8, Bashx6\nREPLY: Done: workers write parquet files, then enqueue a commit request; one writer process commits in order.\n\n## Turn 4 (human)\nPROMPT: did it fix it?\nTOOLS: Bashx4\nREPLY: 200 parallel runs, zero lost commits; throughput fell about 10% because commits wait in line. Breaks if the writer dies, so it has a heartbeat and restarts.\n",
+   "note": {
+    "session_kind": "interactive",
+    "skip_reason": null,
+    "project": {
+     "name": "parallel data pipeline writes to a lakehouse catalog",
+     "goal": "Run many compute workers in parallel that build tables in a lakehouse catalog without losing or corrupting commits, so the pipeline's results stay reliable."
+    },
+    "items": [
+     {
+      "category": "solved",
+      "about": "engineering_practice",
+      "label": "Single writer queue to stop lost commits in a lakehouse catalog",
+      "context": "Parallel compute workers write to one shared table catalog in a lakehouse pipeline, and lost writes would silently corrupt table state.",
+      "problem": "Two workers committing to the same table lost one snapshot in about 1 in 10 runs, because the catalog has no lock that works across processes.",
+      "decision": {
+       "chosen": "One writer process that commits queued requests in order",
+       "alternatives": [
+        "Retries on commit conflict",
+        "Cross-machine file lock"
+       ],
+       "why": "Retries hide lost writes instead of preventing them, and a file lock fails across machines. The queue keeps compute parallel while commits are serialized."
+      },
+      "how": "Workers write their data files first, then enqueue a commit request; a single writer process applies the commits in order. The writer sends a heartbeat and restarts automatically, so a dead writer is detected instead of stalling silently.",
+      "outcome": "Over 200 parallel runs, zero lost commits (previously about 1 in 10 runs lost one). Throughput fell about 10% because commits wait in line.",
+      "outcome_kind": "measured",
+      "caveat": "Commits are serialized, so throughput drops about 10%. The single writer is a point of failure and relies on the heartbeat and restart to recover from crashes.",
+      "status": "solved",
+      "talk_to_me_if": "you run parallel workers writing to one table catalog and see lost or conflicting commits.",
+      "links": [
+       {
+        "role": "problem_topic",
+        "type": "Topic",
+        "label": "Lost commits under concurrent writers",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "Single writer queue",
+        "realised": true
+       }
+      ],
+      "public_url": null,
+      "confidence": 0.7,
+      "confidential_risk": "none",
+      "evidence_turns": [
+       1,
+       2,
+       3,
+       4
+      ]
+     }
+    ]
+   },
+   "batch": {
+    "drafts": [
+     {
+      "category": "solved",
+      "about": "engineering_practice",
+      "predicate": "SOLVED",
+      "object_type": "Question",
+      "label": "Single writer queue to stop lost commits in a lakehouse catalog",
+      "project": "Parallel data pipeline writing to a lakehouse catalog",
+      "context": "Many parallel compute workers build tables in one shared lakehouse catalog, and lost writes would silently corrupt table state.",
+      "problem": "When two workers committed to the same table, one snapshot was lost in about 1 in 10 runs, because the catalog has no lock that works across processes.",
+      "decision": {
+       "chosen": "One writer process that commits queued requests in order",
+       "alternatives": [
+        "Retries on commit conflict",
+        "Cross-machine file lock"
+       ],
+       "why": "Retries hide lost writes instead of preventing them, and a file lock does not work across machines. A queue keeps compute parallel and runs commits one at a time."
+      },
+      "how": "Workers write their data files first, then put a commit request on a queue. A single writer process applies the commits in order. It sends a heartbeat and restarts automatically, so a dead writer gets noticed instead of stalling the pipeline silently.",
+      "outcome": "Over 200 parallel runs there were zero lost commits, down from about 1 in 10 runs losing one. Throughput fell about 10% because commits wait in line.",
+      "outcome_kind": "measured",
+      "caveat": "Commits run one at a time, so throughput drops about 10%. The single writer is a point of failure and depends on the heartbeat and restart to recover from crashes.",
+      "status": "solved",
+      "talk_to_me_if": "you run parallel workers that write to one table catalog and see lost or conflicting commits.",
+      "links": [
+       {
+        "role": "problem_topic",
+        "type": "Topic",
+        "label": "Lost commits under concurrent writers",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "Single writer queue",
+        "realised": true
+       },
+       {
+        "role": "topic",
+        "type": "Topic",
+        "label": "Lakehouse table catalog",
+        "realised": true
+       }
+      ],
+      "public_url": null,
+      "evidence_summary": "The session found lost snapshots under concurrent commits, compared fixes, and added a queued single writer. Over 200 parallel runs it lost no commits, at about a 10% throughput cost.",
+      "note_ids": [
+       "n1"
+      ],
+      "change": "new",
+      "lang": "en"
+     }
+    ],
+    "dropped": []
+   }
+  },
+  "llm_cost_caching": {
+   "want": "keep",
+   "digest": "AGENT: claude_code\nSESSION_KIND_HINT: interactive\nPROJECT_FOLDER: support-assistant\nTIME: 2026-12-05T09:00:00Z .. 2026-12-05T11:40:00Z\n\n## Turn 1 (human)\nPROMPT: our LLM bill per conversation doubled after we added the long system prompt with product docs\nTOOLS: Readx3, Bashx2\nREPLY: Every turn resends the 12k token system prompt; 85% of input tokens are that prefix.\n\n## Turn 2 (human)\nPROMPT: prompt caching or shorten the docs?\nTOOLS: WebSearchx2\nREPLY: Shortening loses answer quality; prompt caching on the stable prefix keeps it and bills cached reads at a fraction.\n\n## Turn 3 (human)\nPROMPT: enable caching and move the stable part first\nTOOLS: Editx4, Bashx3\nREPLY: Reordered: stable docs first, per-user context last, cache breakpoint after the docs.\n\n## Turn 4 (human)\nPROMPT: measure it\nTOOLS: Bashx2\nREPLY: Input token cost per conversation down about 60%, first-token latency down about 30%. Cache misses after 5 minutes idle, so long pauses still pay full price.\n",
+   "note": {
+    "session_kind": "interactive",
+    "skip_reason": null,
+    "project": {
+     "name": "LLM support assistant grounded in product docs",
+     "goal": "Answer customer questions from a large set of product documentation placed in the prompt. The member needs the cost per conversation to stay workable as the docs grow, without giving up answer quality."
+    },
+    "items": [
+     {
+      "category": "solved",
+      "about": "engineering_practice",
+      "label": "Cutting per-conversation LLM input cost with prompt caching",
+      "context": "A support assistant that carries a long product-docs system prompt on every turn, where the LLM bill per conversation had doubled after the docs were added.",
+      "problem": "The large fixed system prompt was resent on every turn, so most input tokens (about 85%) were the same repeated prefix. Cost per conversation doubled and per-turn latency was high.",
+      "decision": {
+       "chosen": "Prompt caching on a stable prefix, docs first and per-user context last",
+       "alternatives": [
+        "Shorten the product docs in the system prompt"
+       ],
+       "why": "Shortening the docs lost answer quality. Caching keeps the full docs and bills cached reads at a fraction of normal input price."
+      },
+      "how": "Order the prompt so everything that never changes comes first and per-user or per-conversation content comes last, then place the cache breakpoint right after the docs. Every turn then reuses the cached prefix instead of reprocessing it.",
+      "outcome": "Input token cost per conversation fell about 60%, and first-token latency fell about 30%.",
+      "outcome_kind": "measured",
+      "caveat": "The cache expires after about 5 minutes idle. Long pauses in a conversation are billed at full price again, so the savings depend on how users pace their turns.",
+      "status": "solved",
+      "talk_to_me_if": "You run an LLM assistant with a long fixed system prompt and see cost climb per conversation, especially with long gaps between user turns.",
+      "links": [
+       {
+        "role": "problem_topic",
+        "type": "Topic",
+        "label": "LLM cost per conversation",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "Prompt caching",
+        "realised": true
+       }
+      ],
+      "public_url": null,
+      "confidence": 0.75,
+      "confidential_risk": "none",
+      "evidence_turns": [
+       1,
+       2,
+       3,
+       4
+      ]
+     }
+    ]
+   },
+   "batch": {
+    "drafts": [
+     {
+      "category": "solved",
+      "about": "engineering_practice",
+      "predicate": "SOLVED",
+      "object_type": "Question",
+      "label": "Cutting per-conversation LLM input cost with prompt caching",
+      "project": "LLM support assistant grounded in product docs",
+      "context": "A support assistant that answers questions from a large product-docs system prompt, where cost per conversation must stay workable as the docs grow.",
+      "problem": "The long fixed system prompt was resent on every turn, so about 85% of input tokens were the same repeated prefix. Cost per conversation doubled after the docs were added, and per-turn latency was high.",
+      "decision": {
+       "chosen": "Prompt caching on a stable prefix: docs first, per-user context last",
+       "alternatives": [
+        "Shorten the product docs in the system prompt"
+       ],
+       "why": "Shortening the docs made answers worse. Caching keeps the full docs in the prompt, and cached reads are billed at a fraction of the normal input price."
+      },
+      "how": "Put everything that never changes at the start of the prompt and per-user or per-conversation content at the end. Then place the cache breakpoint right after the docs, so every turn reuses the cached prefix instead of processing it again.",
+      "outcome": "Input token cost per conversation fell about 60%, and time to first token fell about 30%.",
+      "outcome_kind": "measured",
+      "caveat": "The cache expires after about 5 minutes idle. Turns after a long pause pay full price again, so the savings depend on how fast users reply.",
+      "status": "solved",
+      "talk_to_me_if": "You run an LLM assistant with a long fixed system prompt and its cost per conversation keeps climbing, especially with long gaps between turns.",
+      "links": [
+       {
+        "role": "problem_topic",
+        "type": "Topic",
+        "label": "LLM cost per conversation",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "Prompt caching",
+        "realised": true
+       }
+      ],
+      "public_url": null,
+      "evidence_summary": "The member reordered the prompt into a cached docs prefix and measured about 60% lower input cost and about 30% lower first-token latency.",
+      "note_ids": [
+       "n1"
+      ],
+      "change": "new",
+      "lang": "en"
+     }
+    ],
+    "dropped": []
+   }
+  },
+  "pg_partial_index": {
+   "want": "keep",
+   "digest": "AGENT: claude_code\nSESSION_KIND_HINT: interactive\nPROJECT_FOLDER: marketplace-search\nTIME: 2026-12-05T09:00:00Z .. 2026-12-05T11:40:00Z\n\n## Turn 1 (human)\nPROMPT: search page p95 is 1.2 seconds, the query filters active listings by category and sorts by created_at\nTOOLS: Bashx4, Readx2\nREPLY: EXPLAIN shows a sequential scan over 9M rows; only 4% of rows are active.\n\n## Turn 2 (human)\nPROMPT: composite index or partial index?\nREPLY: A partial index on (category, created_at) WHERE status = 'active' is 20x smaller than a full composite index and matches the query.\n\n## Turn 3 (human)\nPROMPT: add it concurrently\nTOOLS: Editx2, Bashx3\nREPLY: Created the partial index concurrently and added a migration.\n\n## Turn 4 (human)\nPROMPT: numbers?\nTOOLS: Bashx2\nREPLY: p95 down from 1.2 s to about 90 ms. The planner only uses it when the query repeats the WHERE status = 'active' predicate exactly.\n",
+   "note": {
+    "session_kind": "interactive",
+    "skip_reason": null,
+    "project": {
+     "name": "Marketplace listing search latency tuning",
+     "goal": "Keep the search page for active marketplace listings fast as the listings table grows, so buyers get results without waiting. The member is working on the database side of the search path."
+    },
+    "items": [
+     {
+      "category": "solved",
+      "about": "member_work",
+      "label": "Partial index fixed slow filtered and sorted list query",
+      "context": "Part of keeping a marketplace search page responsive as the listings table grows into millions of rows.",
+      "problem": "The search page's 95th percentile response time was 1.2 seconds. The query filtered active listings by category and sorted by creation time, and the planner ran a full sequential scan, even though only about 4% of rows were active.",
+      "decision": {
+       "chosen": "Partial index on (category, created_at) for active rows",
+       "alternatives": [
+        "Full composite index on (category, created_at)"
+       ],
+       "why": "The partial index covers only the rows the query reads, so it is much smaller (about 20x, per the member's estimate) and matches the query's filter exactly."
+      },
+      "how": "Read the query plan first to confirm the sequential scan. Then index only the rows the query actually touches, and build the index without locking writes. The planner uses the partial index only when the query repeats the filter condition exactly as written in the index definition.",
+      "outcome": "p95 response time dropped from 1.2 s to about 90 ms, measured on the search query.",
+      "outcome_kind": "measured",
+      "caveat": "The planner uses the partial index only when the query text matches the index predicate exactly. Any change to the filter, such as a different status value, brings back the sequential scan. Index size saving was estimated, not measured.",
+      "status": "solved",
+      "talk_to_me_if": "you run filtered and sorted list queries on a large table and the planner ignores the index you expected.",
+      "links": [
+       {
+        "role": "problem_topic",
+        "type": "Topic",
+        "label": "Slow filtered list query on large table",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "Partial index",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "Query plan (EXPLAIN) analysis",
+        "realised": true
+       }
+      ],
+      "public_url": null,
+      "confidence": 0.8,
+      "confidential_risk": "low",
+      "evidence_turns": [
+       1,
+       2,
+       3,
+       4
+      ]
+     }
+    ]
+   },
+   "batch": {
+    "drafts": [
+     {
+      "category": "solved",
+      "about": "member_work",
+      "predicate": "SOLVED",
+      "object_type": "Question",
+      "label": "Partial index cut a slow filtered, sorted list query from 1.2 s to 90 ms",
+      "project": "Marketplace search latency tuning",
+      "context": "Keeping a marketplace search page fast as its listings table grows into millions of rows.",
+      "problem": "The search page's 95th percentile response time was 1.2 seconds. The query filtered active listings by category and sorted by creation time. The planner ran a full sequential scan, though only about 4% of rows were active.",
+      "decision": {
+       "chosen": "Partial index on (category, created_at) for active rows",
+       "alternatives": [
+        "Full composite index on (category, created_at)"
+       ],
+       "why": "It covers only the rows the query reads, so it is far smaller (about 20x, estimated) and matches the query's filter exactly."
+      },
+      "how": "Read the query plan to confirm the sequential scan. Index only the rows the query touches, and build the index without locking writes. The query must repeat the index's filter condition exactly, or the planner will not use it.",
+      "outcome": "p95 response time dropped from 1.2 s to about 90 ms on the search query.",
+      "outcome_kind": "measured",
+      "caveat": "The planner uses the partial index only when the query text matches the index predicate exactly. Changing the filter, such as a different status value, brings back the sequential scan. The index size saving was estimated, not measured.",
+      "status": "solved",
+      "talk_to_me_if": "you run filtered and sorted list queries on a large table and the planner ignores the index you expected.",
+      "links": [
+       {
+        "role": "problem_topic",
+        "type": "Topic",
+        "label": "Slow filtered list query on large table",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "Partial index",
+        "realised": true
+       },
+       {
+        "role": "method",
+        "type": "Topic",
+        "label": "Query plan (EXPLAIN) analysis",
+        "realised": true
+       }
+      ],
+      "public_url": null,
+      "evidence_summary": "The session showed a query plan with a sequential scan, a partial index added, and p95 falling from 1.2 s to about 90 ms.",
+      "note_ids": [
+       "n1"
+      ],
+      "change": "new",
+      "lang": "en"
+     }
+    ],
+    "dropped": []
+   }
+  },
+  "terminal_theme": {
+   "want": "drop",
+   "digest": "AGENT: claude_code\nSESSION_KIND_HINT: interactive\nPROJECT_FOLDER: dotfiles\nTIME: 2026-12-05T09:00:00Z .. 2026-12-05T11:40:00Z\n\n## Turn 1 (human)\nPROMPT: switch my terminal to a dark solarized theme and bump the font size to 15\nTOOLS: Editx2\nREPLY: Updated the terminal profile: Solarized Dark, font 15pt.\n\n## Turn 2 (human)\nPROMPT: also make the cursor a block\nTOOLS: Editx1\nREPLY: Cursor style set to block.\n",
+   "note": {
+    "session_kind": "interactive",
+    "skip_reason": "routine",
+    "project": null,
+    "items": []
+   }
+  },
+  "cli_login_error": {
+   "want": "drop",
+   "digest": "AGENT: claude_code\nSESSION_KIND_HINT: interactive\nPROJECT_FOLDER: api-client\nTIME: 2026-12-05T09:00:00Z .. 2026-12-05T11:40:00Z\n\n## Turn 1 (human)\nPROMPT: the cli says 401 unauthorized when I run deploy\nTOOLS: Bashx3\nREPLY: Your session token expired. Run the login command again.\n\n## Turn 2 (human)\nPROMPT: ok logged in, works now\nTOOLS: Bashx1\nREPLY: Deploy succeeded after logging in again.\n",
+   "note": {
+    "session_kind": "interactive",
+    "skip_reason": "tooling_or_environment",
+    "project": null,
+    "items": []
+   }
+  },
+  "shell_alias": {
+   "want": "drop",
+   "digest": "AGENT: claude_code\nSESSION_KIND_HINT: interactive\nPROJECT_FOLDER: dotfiles\nTIME: 2026-12-05T09:00:00Z .. 2026-12-05T11:40:00Z\n\n## Turn 1 (human)\nPROMPT: add aliases gs for git status and gp for git push to my zshrc\nTOOLS: Editx1\nREPLY: Added both aliases to ~/.zshrc.\n\n## Turn 2 (human)\nPROMPT: reload it\nTOOLS: Bashx1\nREPLY: Reloaded the shell configuration.\n",
+   "note": {
+    "session_kind": "interactive",
+    "skip_reason": "routine",
+    "project": null,
+    "items": []
+   }
+  },
+  "dependency_bump": {
+   "want": "drop",
+   "digest": "AGENT: claude_code\nSESSION_KIND_HINT: interactive\nPROJECT_FOLDER: web-frontend\nTIME: 2026-12-05T09:00:00Z .. 2026-12-05T11:40:00Z\n\n## Turn 1 (human)\nPROMPT: update all npm dependencies to latest minor versions\nTOOLS: Bashx4, Editx1\nREPLY: Updated 23 packages; lockfile regenerated; tests pass.\n\n## Turn 2 (human)\nPROMPT: commit it\nTOOLS: Bashx2\nREPLY: Committed 'chore: bump deps'.\n",
+   "note": {
+    "session_kind": "interactive",
+    "skip_reason": "routine",
+    "project": null,
+    "items": []
+   }
+  },
+  "paddock_setup": {
+   "want": "drop",
+   "digest": "AGENT: claude_code\nSESSION_KIND_HINT: interactive\nPROJECT_FOLDER: paddock-setup\nTIME: 2026-12-05T09:00:00Z .. 2026-12-05T11:40:00Z\n\n## Turn 1 (human)\nPROMPT: set up paddock: turn the collector on and switch off my dotfiles folder\nTOOLS: Bashx4\nREPLY: Paddock collector on; ~/dotfiles switched off with paddock folders off.\n\n## Turn 2 (human)\nPROMPT: show me the drafts\nTOOLS: Bashx1\nREPLY: No drafts waiting yet.\n",
+   "note": {
+    "session_kind": "interactive",
+    "skip_reason": "tooling_or_environment",
+    "project": null,
+    "items": []
+   }
+  }
+ },
+ "note": "Real answers of the card-v4 NOTE prompt (claude runner, models below) on ten synthetic digests, and of the BATCH prompt on the five kept notes; recorded 2026-12-08 for CMAG-30. Synthetic data only."
+}

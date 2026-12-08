@@ -131,6 +131,29 @@ def save_inbox_preview(value: str) -> str:
     return inbox_preview()
 
 
+WHISPER = ("on", "off")
+"""`whisper` (client v0.2.5, channel magnetism): `on` (the default) lets the session-start hook give the member's
+agent the cached channel resonance (at most one card offered per day, the topics their channels solved); `off` gives
+nothing and fetches nothing for it (`paddock config set whisper off`)."""
+
+
+def whisper() -> str:
+    v = load_raw().get("whisper")
+    return v if v in WHISPER else WHISPER[0]
+
+
+def save_whisper(value: str) -> str:
+    if value not in WHISPER:
+        raise ValueError(f"whisper must be one of {', '.join(WHISPER)}")
+    doc = load_raw()
+    doc["schema"] = 1
+    doc["whisper"] = value
+    for name in SWITCHES:
+        doc.setdefault(name, DEFAULTS[name])
+    write_json_atomic(config_path(), doc)
+    return whisper()
+
+
 def exists() -> bool:
     return os.path.exists(config_path())
 

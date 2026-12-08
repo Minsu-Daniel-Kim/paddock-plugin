@@ -67,6 +67,29 @@ def _words(raw: str) -> tuple[str | None, str | None]:
     return words, None
 
 
+SAID_SECRET = ("Something in --said or --session looks like a secret value, a Paddock token or an invite link. Nothing "
+               "was sent. --said holds only the member's words saying yes to the text shown, never code, logs or "
+               "pasted work.")
+
+
+def strict_problem(args) -> str | None:  # noqa: ANN001
+    """Why the member's words of a client v0.2.5 send path (admission, application, field note, pod, settings, pulse)
+    may not leave this Mac, else None: the older commands' check (`inbox.commands.check_words`: not empty, not a
+    placeholder, at most 500 characters) and, refused rather than masked, anything the client's full scanner, the
+    Paddock token or the invite rules match in `--said` or an explicit `--session`."""
+    from ..knowledge.commands import local_problems
+    said, session = getattr(args, "said", None), getattr(args, "session", None)
+    if said is not None:
+        _words_ok, why = inbox_commands.check_words(said)
+        if why:
+            return why
+        if local_problems(clean(said, 10_000, multiline=True)):
+            return SAID_SECRET
+    if session is not None and local_problems(clean(session, 10_000, multiline=True)):
+        return SAID_SECRET
+    return None
+
+
 def _session_ref(args) -> str | None:
     given = getattr(args, "session", None)
     if given is not None:
@@ -111,8 +134,15 @@ class Confirmation:
         return self.terminal is not None
 
     @classmethod
-    def open(cls, args, required: bool = False) -> Confirmation | None:
-        """`required`: a change that widens sharing; otherwise a missing confirmation is fine."""
+    def open(cls, args, required: bool = False, strict: bool = False) -> Confirmation | None:
+        """`required`: a change that widens sharing; otherwise a missing confirmation is fine. `strict` (the client
+        v0.2.5 send paths): words or a session reference with anything secret-looking are refused (`strict_problem`),
+        not masked."""
+        if strict:
+            why = strict_problem(args)
+            if why:
+                _say(why)
+                return None
         said = getattr(args, "said", None)
         if said is not None:
             words, why = _words(said)

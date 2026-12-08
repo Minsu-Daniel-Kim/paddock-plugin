@@ -15,7 +15,8 @@ change: this client draws any block, ignores fields it does not know and never b
 - `actions` are suggestions the member (or their agent, when the member asks) may run; this client never runs them.
   One is shown only when its command passes `allowed_command`: one line of printable ASCII, `paddock` followed by one
   of the member commands in `COMMANDS` (`channels`, `inbox`, `profile`, `outbox`, `devices`, `card-types`, `folders`,
-  `ask`, `cards`, `questions`; the server suggests the same names) and arguments that are each, as a whole,
+  `ask`, `cards`, `questions`, and from client v0.2.5 `field-notes`, `pods`, `radar`; the server suggests the same
+  names) and arguments that are each, as a whole,
   a slug, handle, UUID, number, draft reference (`<id>@<hash8>`), comma list of slugs or a bare option name, plus one
   quoted last argument, a topic name with no `"`, backslash, backtick, `$`, control or invisible character
   (`paddock ask "<topic>"`). Anything else is dropped: other commands, shell syntax, URLs, other
@@ -58,10 +59,11 @@ LIMITS = {"title": 200, "body": 4000, "quoted": 4000, "label": 100, "value": 600
 # `insights` only as `paddock insights approve|decline <card id>`: the action of an `insight_approval` notice, the one
 # place the server gives the card id to the other person.
 COMMANDS = ("channels", "inbox", "profile", "outbox", "devices", "card-types", "folders", "ask", "cards", "questions",
-            "insights")
+            "insights", "field-notes", "pods", "radar")
 INSIGHT_ACTIONS = ("approve", "decline")
 _UUID_ARG = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-ALLOWED_COMMAND = (r"paddock (?:(?:channels|inbox|profile|outbox|devices|card-types|folders|ask|cards|questions)"
+ALLOWED_COMMAND = (r"paddock (?:(?:channels|inbox|profile|outbox|devices|card-types|folders|ask|cards|questions"
+                   r"|field-notes|pods|radar)"
                    r"(?: (?:@?[a-z0-9][a-z0-9-]{0,62}|--[a-z][a-z-]{0,30}|[0-9a-f]{6,32}@[0-9a-f]{8}"
                    r"|[a-z0-9][a-z0-9-]{0,62}(?:,[a-z0-9][a-z0-9-]{0,62}){1,9})){0,8}"
                    r'(?: "[^"\\`$]{1,100}")?'

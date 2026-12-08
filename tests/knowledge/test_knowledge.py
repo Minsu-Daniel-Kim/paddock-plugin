@@ -74,7 +74,9 @@ def test_CK_24_question_post_requires_said_and_local_check(world, capsys, kind, 
         [p] = body["proposals"]
         assert (p["predicate"], p["status"], p["object"]["new"]["type"]) == ("LOOKING_FOR", "open", "Question")
         assert p["object"]["new"]["label"] == "How do you retry flaky evals?"
-        assert p["object"]["new"]["description"] == good[2]
+        assert "description" not in p["object"]["new"] and body["post"] == {"body": good[2], "publication": False}
+        assert body["evidence"] == [{"evidence_id": "e1", "summary": p["object"]["new"]["label"]}]
+        assert p["evidence_ids"] == ["e1"]                                  # CMAG-30: the question cites its text
     else:
         assert body["card_kind"] == "answer" and body["answers_contribution_id"] == QID
         assert body["scope"]["sharing_category"] == "solved"

@@ -201,8 +201,9 @@ def test_request_card_looks_like_a_collector_card(env, server, monkeypatch, caps
     assert cli.main(["contribute", "--input", "-", "--agent", "codex"]) == 0
     [d] = store.all_drafts()
     new = d["contribute_context"]["proposals"][0]["object"]["new"]
-    expected = batch.card_to_draft(dict(CARD, predicate="SOLVED", object_type="Question", lang="en"))["description"]
-    assert new["description"] == expected and expected.startswith("Project: Webhook delivery service\nContext: ")
+    expected = batch.card_to_draft(dict(CARD, predicate="SOLVED", object_type="Question", lang="en"))["body"]
+    assert "description" not in new and expected.startswith("Project: Webhook delivery service\nContext: ")
+    assert d["contribute_context"]["post"]["body"] == expected     # a card written before card-v4 (`what`) still fits
     assert d["state"] == "pending" and d["source_agent"] == "codex" and "card" not in d["contribute_context"]
     assert d["contribute_context"]["evidence"][0]["source"]["ref"].startswith("codex:")
     assert prompts.PROMPT_VERSION not in json.dumps(d["contribute_context"])

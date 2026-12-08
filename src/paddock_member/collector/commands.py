@@ -46,14 +46,16 @@ def register(sub) -> None:
     d.add_argument("--verbose", action="store_true", help="also every detail (server, folders, inbox, collector)")
     d.set_defaults(func=cmd_doctor)
 
-    s = sub.add_parser("settings", help="usage switches: show | set auto_collect|ask_before_send on|off | "
-                                        "set inbox_preview full|count|off")
-    ss = s.add_subparsers(dest="settings_cmd")
-    ss.add_parser("show", help="the switches and the mode")
-    st = ss.add_parser("set", help="change one switch")
-    st.add_argument("name", choices=[*member_config.SWITCHES, "inbox_preview"])
-    st.add_argument("value")
-    s.set_defaults(func=cmd_settings)
+    for name, text in (("settings", "usage switches: show | set auto_collect|ask_before_send on|off | "
+                                    "set inbox_preview full|count|off | set whisper on|off"),
+                       ("config", "the same as `paddock settings` (for example `paddock config set whisper off`)")):
+        s = sub.add_parser(name, help=text)
+        ss = s.add_subparsers(dest="settings_cmd")
+        ss.add_parser("show", help="the switches and the mode")
+        st = ss.add_parser("set", help="change one switch")
+        st.add_argument("name", choices=[*member_config.SWITCHES, "inbox_preview", "whisper"])
+        st.add_argument("value")
+        s.set_defaults(func=cmd_settings)
 
 
 def cmd_hook(args) -> int:
@@ -107,6 +109,14 @@ def cmd_settings(args) -> int:
             _p(f"The value is one of {' | '.join(member_config.INBOX_PREVIEW)}.")
             return 2
         _p(f"inbox_preview = {member_config.save_inbox_preview(value)}")
+        return 0
+    if args.name == "whisper":
+        # Like the inbox preview: it only changes what this Mac gives its own agents (and stops the daily fetch).
+        value = str(args.value).strip().lower()
+        if value not in member_config.WHISPER:
+            _p("The value is on or off.")
+            return 2
+        _p(f"whisper = {member_config.save_whisper(value)}")
         return 0
     v = switches.parse_bool(args.value)
     if v is None:

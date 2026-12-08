@@ -13,8 +13,13 @@ M4-26 (Daniel 2026-12-02): the public documents are English only (README.ko.md i
 region- or language-specific examples, and refer to invented people by name or as they/them, never he/she. The README
 diagram is generated in English only (light and dark).
 
-Daniel 2026-12-03: the README has three generated diagrams (knowledge-graph, how-it-connects, trust-boundary), each in
-English only, light and dark, plus one illustration without text (hero.jpg)."""
+Daniel 2026-12-03: three generated diagrams (knowledge-graph, how-it-connects, trust-boundary), each in English only,
+light and dark, plus one illustration without text (hero.jpg).
+
+v0.2.5 public docs (Daniel 2026-12-08, the approved docs blueprint): HOW_IT_WORKS.md is a fourth public document under
+the same rules. The README keeps hero.jpg and draws its flows in Mermaid; each generated diagram moved to the one
+document it belongs to: how-it-connects to HOW_IT_WORKS.md, knowledge-graph to VISION.md, trust-boundary to
+SECURITY.md. The README stays the only document with an Acknowledgements section."""
 import argparse
 import json
 import os
@@ -36,7 +41,7 @@ SKILL = PLUGIN / "skills" / "paddock"
 
 FORBIDDEN = re.compile(r"nitro|coding[ -](?:agent|session)|코딩 (?:에이전트|세션)", re.I)
 ACKNOWLEDGEMENTS = re.compile(r"^## Acknowledgements\n.*", re.M | re.S)   # the last section
-PUBLIC_DOCS = ("README.md", "VISION.md")
+PUBLIC_DOCS = ("README.md", "VISION.md", "HOW_IT_WORKS.md")
 IMAGES = ROOT / "docs" / "images"
 REGIONAL = re.compile(r"\bkorean?\b|\bjapan(?:ese)?\b|\bchin(?:a|ese)\b|[\u3040-\u30ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]",
                       re.I)                                   # region or language examples, and CJK text
@@ -82,8 +87,10 @@ def member_facing_texts(tmp_path, monkeypatch) -> dict[str, str]:
     for doc in PUBLIC_DOCS:
         text = (ROOT / doc).read_text(encoding="utf-8")
         texts[doc] = ACKNOWLEDGEMENTS.sub("", text)
-        if doc != "VISION.md":
+        if doc == "README.md":
             assert ACKNOWLEDGEMENTS.search(text), doc               # the exception is a real, final section
+        else:
+            assert "## Acknowledgements" not in text, doc           # and it is the README's alone
     for i, note in enumerate(_session_start_notes(tmp_path, monkeypatch)):
         texts[f"session-start note {i}"] = note
     return texts
@@ -94,7 +101,7 @@ def test_no_nitro_in_member_facing_texts(tmp_path, monkeypatch):
     found = {where: sorted({m.group(0) for m in FORBIDDEN.finditer(text)})
              for where, text in texts.items()}
     assert {k: v for k, v in found.items() if v} == {}
-    assert prompts.PROMPT_VERSION == "card-v3"                # the prompt wording changed, so its version did
+    assert prompts.PROMPT_VERSION == "card-v4"                # the prompt wording changed, so its version did
     front = texts["plugins/paddock/skills/paddock/SKILL.md"].split("---")[1]
     assert "share this with my channel" in front              # the English trigger example that used to name Nitro
     # Notice v4 names no community: questions go to the public repository's issues. The data folder is `~/.paddock`
@@ -131,12 +138,19 @@ def test_public_docs_english_only_without_regional_examples():
              for where, text in texts.items() for pattern in (REGIONAL, GENDERED)
              if pattern.search(text)}
     assert found == {}
-    # Each diagram exists only in English, light and dark, and the README shows both through <picture>.
-    diagrams = ("knowledge-graph", "how-it-connects", "trust-boundary")
-    names = sorted(f"{d}-en-{theme}.svg" for d in diagrams for theme in ("dark", "light"))
+    # Each diagram exists only in English, light and dark, and exactly one public document shows both through
+    # <picture>; no other public document points at it. The README keeps the illustration.
+    placement = {"knowledge-graph": "VISION.md", "how-it-connects": "HOW_IT_WORKS.md", "trust-boundary": "SECURITY.md"}
+    names = sorted(f"{d}-en-{theme}.svg" for d in placement for theme in ("dark", "light"))
     assert sorted(f.name for f in IMAGES.glob("*.svg")) == names
-    for name in names:
-        assert f"docs/images/{name}" in readme
+    docs = {doc: (ROOT / doc).read_text(encoding="utf-8") for doc in (*PUBLIC_DOCS, "SECURITY.md")}
+    for diagram, home in placement.items():
+        for doc, text in docs.items():
+            for theme in ("dark", "light"):
+                name = f"docs/images/{diagram}-en-{theme}.svg"
+                assert (name in text) == (doc == home), (name, doc)
+        pictures = re.findall(r"<picture>.*?</picture>", docs[home], re.S)
+        assert any(f"{diagram}-en-dark.svg" in p and f"{diagram}-en-light.svg" in p for p in pictures), (diagram, home)
     assert "docs/images/hero.jpg" in readme
     assert not re.search(r"[\uac00-\ud7af]", readme) and "not in English yet" not in readme  # all output is English now
 
@@ -253,7 +267,8 @@ def test_MBR_13_member_screens_one_language_and_member_terms():
     for where, text in _help_texts(cli.build_parser()):
         found += [(where, m.group(0)) for m in OLD_TERMS.finditer(text)]
         found += [(where, "Korean")] if HANGUL.search(text) else []
-    docs = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "VISION.md", *SKILL.rglob("*.md")]
+    docs = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "VISION.md", ROOT / "HOW_IT_WORKS.md",
+            *SKILL.rglob("*.md")]
     for f in docs:
         # The approved data notice is kept word for word (it counts "contributions" in a channel).
         text = f.read_text(encoding="utf-8").replace(notice.NOTICE_TEXT, "")

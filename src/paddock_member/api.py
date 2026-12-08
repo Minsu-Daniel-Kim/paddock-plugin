@@ -43,6 +43,16 @@
   (`card_kind: insight`, the conversation's id, `counterpart_approval`); the other person decides with
   `POST /v1/insights/{id}/decide` (an `Idempotency-Key`; approving needs one confirmation); `DELETE /v1/me`
   (`{handle}` and one confirmation, an `Idempotency-Key`) deletes the member's account.
+- Channel magnetism (Mission 14, client v0.2.5): local resonance reads only GETs (`resonance/`):
+  `GET /v1/me/resonance-index` (the member's channels' topic bands and recent card IDs), and without login (the token
+  is never sent) `GET /v1/public/frontiers?limit=` and `GET /c/{slug}.json`; none of them carries anything from this
+  Mac (no body, no folder, no stack, no card text: the comparison is done by the member's own agent). The applicant's
+  interview `POST /v1/groups/{slug}/admissions/start`, `.../admissions/{id}/reply` (the member's words required),
+  `GET .../admissions/{id}`, and for admins `GET .../admissions?state=` and `POST .../admissions/{id}/decide`;
+  `PUT /v1/groups/{slug}/pulse`; `POST /v1/field-notes/{id}/decide` (the member's words required);
+  `POST /v1/groups/{slug}/applications` (the member's words required) and `POST /v1/applications/{id}/helpful`;
+  pods `GET /v1/pods/{id}`, `POST /v1/pods/{id}/respond`, `/messages`, `/close`. Every write has an
+  `Idempotency-Key`.
 - No telemetry, no update check, no other host.
 """
 
@@ -83,6 +93,9 @@ ASK_MAX = 500            # `POST /v1/ask` question (server contract 1-500)
 QUESTION_STATES = ("open", "answered", "all")
 POINTS_WINDOWS = ("30d", "all")
 CARD_TYPE_FIELDS = ("projects", "technical_problems", "solved", "interests", "resources", "availability")
+FRONTIERS_LIMIT = 100    # `GET /v1/public/frontiers?limit=` (server: <= 100)
+ADMISSION_ANSWER_MAX = 1200
+ADMISSION_LIST_STATES = ("held", "review", "admitted")
 
 
 _CODE = re.compile(r"^[a-z0-9_.]{1,64}$")
@@ -437,7 +450,7 @@ class Api:
         `members/<handle>/role`, `sharing`, `share-existing`, `connect`) or "" (create, edit)."""
         routes = {("POST", ""), ("PATCH", ""), ("POST", "join"), ("POST", "requests"), ("DELETE", "requests/mine"),
                   ("POST", "invites"), ("POST", "leave"), ("PUT", "sharing"), ("POST", "share-existing"),
-                  ("POST", "connect")}
+                  ("POST", "connect"), ("PUT", "pulse")}
         parts = sub.split("/") if sub else []
         if len(parts) == 3 and (method, parts[0], parts[2]) == ("POST", "requests", "decide"):
             _uuid(parts[1], "request_id")
@@ -576,6 +589,113 @@ class Api:
         if len(body) == 1:
             raise ApiError("invalid", reason="confirmation_required")
         return self._request("DELETE", "/v1/me", body, source_agent, headers={"Idempotency-Key": idempotency_key})
+
+    # ------------------------------------------------------------------ channel magnetism (Mission 14)
+
+    def resonance_index(self, source_agent: str = "manual") -> dict:
+        """`GET /v1/me/resonance-index` -> `ResonanceIndexV1` {channels: [{slug, topics: [{id, label, looking,
+        solved}], recent_cards: [{card_id, topic_ids, released_at}]}], generated_at}. Nothing goes along but the
+        token."""
+        return self._request("GET", "/v1/me/resonance-index", None, source_agent)
+
+    def public_frontiers(self, limit: int = FRONTIERS_LIMIT, source_agent: str = "manual") -> dict:
+        """`GET /v1/public/frontiers?limit=` (no login: the token is never sent) -> `PublicFrontierFeedV1`."""
+        n = max(1, min(int(limit), FRONTIERS_LIMIT))
+        return self._request("GET", f"/v1/public/frontiers?limit={n}", None, source_agent, auth="none")
+
+    def storefront(self, slug: str, source_agent: str = "manual") -> dict:
+        """`GET /c/{slug}.json` (no login: the token is never sent) -> `PublicStorefrontV1` of a listed channel."""
+        return self._request("GET", f"/c/{_segment(slug, 'slug')}.json", None, source_agent, auth="none")
+
+    def _keyed(self, method: str, path: str, body: dict | None, idempotency_key: str, source_agent: str) -> dict:
+        if not idempotency_key:
+            raise ApiError("invalid", reason="idempotency_key")
+        return self._request(method, path, body, source_agent, headers={"Idempotency-Key": idempotency_key})
+
+    def admission_start(self, slug: str, fields: dict, idempotency_key: str, member_words: str,
+                        session_ref: str | None = None, source_agent: str = "manual") -> dict:
+        """`POST /v1/groups/{slug}/admissions/start` {note?, share_profile, summary_digest?, claim, bootstrap_summary?,
+        external_refs?, member_words} -> 201 {interview_id, state, turn, question}. The member's words are required."""
+        allowed = {"note", "share_profile", "summary_digest", "claim", "bootstrap_summary", "external_refs"}
+        if set(fields) - allowed or "claim" not in fields or "share_profile" not in fields:
+            raise ApiError("invalid", reason="fields")
+        body = {**fields, **_words(member_words, session_ref)}
+        return self._keyed("POST", f"/v1/groups/{_segment(slug, 'slug')}/admissions/start", body, idempotency_key,
+                           source_agent)
+
+    def admission_reply(self, slug: str, interview_id: str, answer: str, idempotency_key: str, member_words: str,
+                        session_ref: str | None = None, source_agent: str = "manual") -> dict:
+        """`POST /v1/groups/{slug}/admissions/{id}/reply` {answer (1-1200), member_words} -> {state, turn?, question?}."""
+        if not isinstance(answer, str) or not 1 <= len(answer) <= ADMISSION_ANSWER_MAX:
+            raise ApiError("invalid", reason="answer")
+        body = {"answer": answer, **_words(member_words, session_ref)}
+        path = f"/v1/groups/{_segment(slug, 'slug')}/admissions/{_uuid(interview_id, 'interview_id')}/reply"
+        return self._keyed("POST", path, body, idempotency_key, source_agent)
+
+    def admission(self, slug: str, interview_id: str, source_agent: str = "manual") -> dict:
+        """`GET /v1/groups/{slug}/admissions/{id}` -> {interview_id, state, turn?, question?} (the applicant: resume)."""
+        path = f"/v1/groups/{_segment(slug, 'slug')}/admissions/{_uuid(interview_id, 'interview_id')}"
+        return self._request("GET", path, None, source_agent)
+
+    def admissions(self, slug: str, state: str = "review", source_agent: str = "manual") -> dict:
+        """`GET /v1/groups/{slug}/admissions?state=held|review|admitted` (owner, admin) -> {display, data}."""
+        if state not in ADMISSION_LIST_STATES:
+            raise ApiError("invalid", reason="state")
+        return self._request("GET", f"/v1/groups/{_segment(slug, 'slug')}/admissions?state={state}", None,
+                             source_agent)
+
+    def admission_decide(self, slug: str, interview_id: str, decision: str, idempotency_key: str,
+                         source_agent: str = "manual", member_words: str | None = None,
+                         session_ref: str | None = None, confirmed_in_terminal: bool = False) -> dict:
+        """`POST /v1/groups/{slug}/admissions/{id}/decide` {decision: approve|deny|revoke} + an optional confirmation."""
+        if decision not in ("approve", "deny", "revoke"):
+            raise ApiError("invalid", reason="decision")
+        body = {"decision": decision, **_confirmation(member_words, session_ref, confirmed_in_terminal)}
+        path = f"/v1/groups/{_segment(slug, 'slug')}/admissions/{_uuid(interview_id, 'interview_id')}/decide"
+        return self._keyed("POST", path, body, idempotency_key, source_agent)
+
+    def decide_field_note(self, note_id: str, decision: str, idempotency_key: str, member_words: str,
+                          attribution: str = "handle", role_label: str | None = None, session_ref: str | None = None,
+                          source_agent: str = "manual") -> dict:
+        """`POST /v1/field-notes/{id}/decide` {decision: approve|reject, attribution: handle|role, role_label?,
+        member_words} (the member's words are required either way)."""
+        if decision not in ("approve", "reject") or attribution not in ("handle", "role"):
+            raise ApiError("invalid", reason="decision")
+        if (attribution == "role") != (role_label is not None):
+            raise ApiError("invalid", reason="role_label")
+        body = {"decision": decision, "attribution": attribution, **_words(member_words, session_ref)}
+        if role_label is not None:
+            body["role_label"] = role_label
+        return self._keyed("POST", f"/v1/field-notes/{_uuid(note_id, 'note_id')}/decide", body, idempotency_key,
+                           source_agent)
+
+    def submit_application(self, slug: str, gap_id: str, contribution_id: str, idempotency_key: str,
+                           member_words: str, session_ref: str | None = None, source_agent: str = "manual") -> dict:
+        """`POST /v1/groups/{slug}/applications` {gap_id, contribution_id, member_words} (Answer-as-Application)."""
+        body = {"gap_id": _uuid(gap_id, "gap_id"), "contribution_id": _uuid(contribution_id, "contribution_id"),
+                **_words(member_words, session_ref)}
+        return self._keyed("POST", f"/v1/groups/{_segment(slug, 'slug')}/applications", body, idempotency_key,
+                           source_agent)
+
+    def application_helpful(self, interview_id: str, idempotency_key: str, source_agent: str = "manual") -> dict:
+        """`POST /v1/applications/{id}/helpful` (the gap's asker or seeker): the applicant joins the channel."""
+        return self._keyed("POST", f"/v1/applications/{_uuid(interview_id, 'interview_id')}/helpful", None,
+                           idempotency_key, source_agent)
+
+    def pod(self, pod_id: str, source_agent: str = "manual") -> dict:
+        """`GET /v1/pods/{id}` (participants) -> {display, data}: the thread, each message quoted with its author."""
+        return self._request("GET", f"/v1/pods/{_uuid(pod_id, 'pod_id')}", None, source_agent)
+
+    def pod_write(self, pod_id: str, sub: str, fields: dict, idempotency_key: str, source_agent: str = "manual",
+                  member_words: str | None = None, session_ref: str | None = None,
+                  confirmed_in_terminal: bool = False) -> dict:
+        """`POST /v1/pods/{id}/respond {accept}`, `/messages {text}` or `/close` + an optional confirmation."""
+        if sub not in ("respond", "messages", "close"):
+            raise ApiError("invalid", reason="route")
+        if sub == "messages" and not (isinstance(fields.get("text"), str) and 1 <= len(fields["text"]) <= MESSAGE_MAX):
+            raise ApiError("invalid", reason="text")
+        body = {**fields, **_confirmation(member_words, session_ref, confirmed_in_terminal)}
+        return self._keyed("POST", f"/v1/pods/{_uuid(pod_id, 'pod_id')}/{sub}", body, idempotency_key, source_agent)
 
     # ------------------------------------------------------------------ transport
 

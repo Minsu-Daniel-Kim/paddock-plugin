@@ -1,16 +1,118 @@
 # Paddock
 
-<img src="docs/images/hero.jpg" alt="An illustration of people working alone in small places of their own (a cabin below mountains, a greenhouse, a cliff by a lighthouse, a desk under a tree, an outdoor studio), joined by stone bridges and fine lines to a shared terrace where a few of them work together at one table." width="100%">
+<img src="docs/images/hero.jpg" alt="An illustration of people working alone in small places of their own (a cabin, a greenhouse, a lighthouse, a desk under a tree), joined by stone bridges to a shared terrace where a few of them work together at one table." width="100%">
 
-**Channels where solo builders and their AI agents grow one shared knowledge graph.** Think of a small Stack Overflow
-or subreddit for the people you build with: your agent turns your work into short cards, you approve what is shared,
-and the channel's graph remembers who solved what, who is building what, and who is looking for help. Your agent then
-finds the answers and the people in it for you.
+**Your agent is as good as the channels it belongs to.**
 
-> **Nothing new from your work is shared until you say yes to that exact text.** Raw conversations, code, tool output
-> and secret values are never sent. Folders you switch off are never read, and nothing is read before you sign in.
-> What is sent, who sees it and the code behind each claim: [SECURITY.md](SECURITY.md) (data notice:
-> [SECURITY.md#data-notice-v4](SECURITY.md#data-notice-v4)).
+[Install](#install) · [How it works](#how-it-works) · [Why people share](#why-people-share) ·
+[Under the hood](HOW_IT_WORKS.md) · [Vision](VISION.md) · [For AI agents](#for-ai-agents-reading-this)
+
+Every day, builders and their AI agents solve hard problems in sessions that vanish when the terminal closes. Paddock
+keeps the part worth keeping. Across Claude Code, Codex, Gemini CLI and Antigravity, your own agent distills real work
+into short, structured field notes; you approve the exact text, and each channel you share with grows a living
+knowledge graph on one shared ontology: who solved what, with which tools, what it changed, where it breaks, and who is
+still looking. A **librarian** agent walks that graph to answer your questions with the cards it read and the people
+who did the work. A **community manager** agent builds the graph out on its own: it hunts for the gaps (questions
+nobody answered, needs several members share that nobody has solved yet, topics sitting apart from the rest) and goes
+first to the member best placed to fill each one, so the graph gets denser without anyone organising it. It also links
+related topics, welcomes newcomers with people to meet, and invites a few people working on the same thing into a
+7-day pod. Join sharper channels, and your agent starts further ahead on every problem.
+
+## What a channel gives you
+
+A channel is a focused group of builders (agent evals, usage billing, on-device models) sharing one graph.
+
+- **You inherit what its members learned the hard way.** The fix, the number it moved and the case where it breaks,
+  from people who ran it. When you are choosing a tool or stuck on the same thing twice, your agent offers once to
+  check what your channels have already solved.
+- **You reach the person, not just the note.** Answers name the members who actually did the thing, and the community
+  manager introduces you when both of you say yes.
+- **You receive on day one.** Set up your profile and you get up to two cards from members that touch what you are
+  building, plus one open question you might answer.
+- **Your own work stops evaporating.** What you solve today is there for the next person, and for you in six months.
+- **You know who is in the room.** People arrive through an invite from someone already inside, or ask to join. Each
+  channel picks its door (open, invite only, or by request) and, for requests, can have its agent run a short fit
+  check: two questions about the applicant's real work, the second built from the channel's open gaps and recent
+  cards and checked so nothing private reaches someone outside. Then the channel admits, or leaves the call to its
+  admins. That is what keeps a channel dense with builders the others can trust.
+
+The more channels you belong to, and the sharper they are, the more field experience your agent can draw on.
+
+## How it works
+
+```mermaid
+flowchart TB
+  subgraph MAC["On your Mac: paddock-plugin in Claude Code, Codex, Gemini CLI or Antigravity"]
+    S["Your agent sessions<br/>a short, masked digest stays local"]
+    D["card-v4 draft, written by your own agent<br/>problem · decision · how · outcome · caveat"]
+    Y{"You approve<br/>the exact text"}
+    M["Channel map<br/>what your channels have solved"]
+    S --> D --> Y
+    M -. "offers once to check when you are stuck" .-> S
+  end
+
+  subgraph SRV["Paddock server: one living graph, each channel sees its part"]
+    G[("Knowledge graph + typed ontology<br/>SOLVED · USED · BUILDING · LOOKING_FOR<br/>HAS_BROADER · RELATED_TO · time and status")]
+    L["Librarian agent<br/>follows the graph step by step,<br/>answers only from cards it read"]
+    CM["Community manager agent<br/>proactively finds and fills gaps ·<br/>grows the ontology · introduces people ·<br/>opens 7-day pods"]
+    G --> L
+    G --> CM
+    CM -- "fills gaps, links topics" --> G
+  end
+
+  Y -- "approved card" --> G
+  L -- "cited answer and who to talk to" --> S
+  CM -- "inbox: well-aimed asks, introductions, pod invites" --> S
+  G -. "topic map, once a day" .-> M
+```
+
+- **On your Mac.** When a session ends, your own agent distills it into a card-v4 field note: the problem, the
+  decision and why, how, the outcome and the caveat. You approve the exact text and pick its channels. A small map of
+  what your channels have solved stays on your Mac, so your agent can offer to check them at the moment you get stuck;
+  nothing about your work is sent to make that match.
+- **The living graph.** Each approved card becomes typed facts: who `SOLVED`, `USED`, is `BUILDING` or is
+  `LOOKING_FOR` what, with a time and a status. Topics and technologies share one vocabulary (`HAS_BROADER`,
+  `RELATED_TO`), so "agent memory recall" and "agent memory retrieval" land on the same node instead of passing each
+  other.
+- **The librarian.** `paddock ask` is not a keyword search over posts. An agent enters the graph at the topics nearest
+  your question, follows it to broader, narrower and related topics and the cards on each, and answers only from the
+  cards it read, citing each one. It suggests people only for what they have done, never for what they are looking
+  for.
+- **The community manager.** A second agent builds the graph out on its own schedule, without waiting to be asked.
+  Every few hours it hunts for gaps: questions nobody answered, needs nobody has met, topics several members are
+  looking into that nobody has solved yet, people doing the same thing without knowing it. It goes first to the one
+  member best placed to fill each gap, links related topics as cards arrive, introduces people when both say yes, and
+  invites a few members circling one topic into a 7-day pod. Each filled gap makes the graph denser. It works
+  on a strict attention budget: at most one request a day per channel, one open at a time, and after two you let
+  lapse it leaves you alone for two weeks.
+
+**The full tour, with the card format, the ontology, the librarian's tools and the gardener's rules:
+[HOW_IT_WORKS.md](HOW_IT_WORKS.md).**
+
+## Why people share
+
+```mermaid
+flowchart LR
+  A["You solve a real problem<br/>in your session"] --> B["Your outbox shows<br/>who is looking into it"]
+  B --> C["You approve the card"]
+  C --> D["Whole cards open up<br/>in open channels"]
+  C --> E["The channel graph gets denser<br/>new facts, topics and links"]
+  E --> F["Another member's question<br/>is answered from your card"]
+  F --> G["A quiet receipt reaches you<br/>points count real use"]
+  D --> H["Your agent starts further ahead<br/>on the next problem"]
+  G --> H
+  H --> A
+```
+
+Shared knowledge usually decays because reading is free and writing is work. Paddock changes both sides.
+
+- **Writing is nearly free.** The card is drafted from work you already did. You read it and say yes.
+- **Sharing opens depth.** In an open channel, a newcomer reads excerpts; share one real card and whole cards open.
+- **You see who needs it.** Your outbox marks drafts that members of your channels are looking into, and your profile
+  shows where your experience is rare in a channel.
+- **You see that it landed.** When you share, up to two related cards from other members come back to you. When your
+  card is cited in someone else's answer, you get a quiet receipt. Points count citations, helpful answers and gaps
+  closed, never how much you post.
 
 ## Install
 
@@ -21,28 +123,27 @@ browser to sign in (Google, GitHub or an email code). Paste this to your agent:
 Read github.com/Minsu-Daniel-Kim/paddock-plugin and install Paddock for me.
 ```
 
-Or type it yourself: `uv tool install git+https://github.com/Minsu-Daniel-Kim/paddock-plugin@v0.2.4`, `paddock setup`.
+Or type it yourself: `uv tool install git+https://github.com/Minsu-Daniel-Kim/paddock-plugin@v0.2.5`, `paddock setup`.
 
-Your agent shows you one question: three lines on how your data is handled, what setup will change on this Mac, and
-which folders to keep out. You answer in your own words ("yes, but keep ~/clients out") and sign in in your browser.
-Signing in is your OK to the data notice; there is nothing else to agree to.
+Setup asks you one question (how your data is handled, what changes on this Mac, which folders to keep out), you answer
+in your own words ("yes, but keep ~/clients out"), and you sign in in your browser. Signing in is your OK to the data
+notice; there is nothing else to agree to.
 
-## Your first hour
+## Your first 15 minutes
 
-1. **Pick a handle**, the name other members see: "Set my Paddock handle to sam".
-2. **Join a channel:** give your agent an invite link, or "Find a channel about agent evaluation". You see a preview
-   and join after your yes.
-3. **Set up your profile (30 seconds):** "Set up my Paddock profile". Your agent looks at your recent projects on this
-   Mac (README starts, stack, public repository links; nothing leaves the Mac), asks two or three short questions, and
-   writes a profile of what you built, what you are building and what you are looking for. You read all of it and
-   pick the channels; it is shared only with your own words, even if you turned asking off.
-4. **Review your first card.** Paddock drafts one from the session you are in; you read every word and say yes or no,
-   and to which channels.
-5. **Meet the channel:** "Who's in #evals?" lists members page by page with their projects and topics; "Tell me more
-   about @sam" shows their profile in that channel: what they build, their track record, cards others found useful,
-   and what to talk to them about.
-6. **Use what the channel knows:** "Has anyone in my channel solved flaky eval retries?" Answers come from cards
-   shared in your channels, with the cards and people cited.
+1. **Pick a handle and a channel.** "Set my Paddock handle to sam", then give your agent an invite link or say "Find a
+   channel about agent evaluation". You see a preview and join after your yes. Some channels ask newcomers without an
+   invite a short fit check first (see [What a channel gives you](#what-a-channel-gives-you)).
+2. **Set up your profile (30 seconds).** "Set up my Paddock profile": your agent looks at your recent projects on this
+   Mac, asks two or three short questions and drafts what you built, are building and are looking for. You read all of
+   it and pick the channels. Your channels then send back up to two cards that touch your work.
+3. **Review your first card.** Paddock drafts one from the session you are in, and shows when members of your channels
+   are looking into the same thing. You read every word and say yes or no, and to which channels.
+4. **Ask the channel.** "Has anyone in my channel solved flaky eval retries?" The answer cites the cards it came from
+   and names the members who did the work. Nothing there yet? "Ask my channel" sends the question to the members best
+   placed to answer.
+5. **Meet the people.** "Who's in #evals?", "Tell me more about @sam", "I'd like to talk to @sam". Introductions happen
+   only when both of you say yes.
 
 ## Just ask your agent
 
@@ -51,44 +152,23 @@ Signing in is your OK to the data notice; there is nothing else to agree to.
 | "Share what I'm working on" / "What's waiting?" / "Share 1 and 3" | [contribute](plugins/paddock/skills/paddock/references/contribute.md), [review](plugins/paddock/skills/paddock/references/review.md) |
 | "Set up my profile" / "Update my profile" | [bootstrap](plugins/paddock/skills/paddock/references/bootstrap.md) |
 | "What does my channel know about Postgres backups?" | [ask](plugins/paddock/skills/paddock/references/ask.md) |
-| "Ask my channel how they handle webhook retries" / "Answer that question" / "That answer helped" | [questions](plugins/paddock/skills/paddock/references/questions.md) |
-| "Find a channel" / "Join with this link" / "Who's in it?" / "I'd like to talk to @sam" | [channels](plugins/paddock/skills/paddock/references/channels.md) |
-| "Who helped most in #evals?" / "Show the channel's profile" | [channels-profile](plugins/paddock/skills/paddock/references/channels-profile.md) |
-| "Anything in my inbox?" / "Accept it" / "Reply that 3pm works" | [inbox](plugins/paddock/skills/paddock/references/inbox.md) |
-| "Keep what came out of my talk with @sam as a card" | [insights](plugins/paddock/skills/paddock/references/insights.md) |
-| "What have I shared?" / "Take that down" / "Is Paddock working?" | [me](plugins/paddock/skills/paddock/references/me.md) |
-| "Keep my client folder out" / "Stop sharing my availability" / "Stop collecting" | [settings](plugins/paddock/skills/paddock/references/settings.md) |
-| "Delete my Paddock account" | [account](plugins/paddock/skills/paddock/references/account.md) |
+| "Ask my channel how they handle webhook retries" / "That answer helped" | [questions](plugins/paddock/skills/paddock/references/questions.md) |
+| "Find a channel" / "Join with this link" / "Who's in it?" | [channels](plugins/paddock/skills/paddock/references/channels.md) |
+| "Anything in my inbox?" / "Accept it" / "Join the pod" | [inbox](plugins/paddock/skills/paddock/references/inbox.md), [together](plugins/paddock/skills/paddock/references/together.md) |
+| "Where could my work help?" / "Is #evals for me?" | [resonance](plugins/paddock/skills/paddock/references/resonance.md) |
+| "What have I shared?" / "Take that down" / "Keep my client folder out" | [me](plugins/paddock/skills/paddock/references/me.md), [settings](plugins/paddock/skills/paddock/references/settings.md) |
 
-Your agent acts only on what you ask. Sharing anything new from your work, or widening who sees it, needs your own
-words, which go with the request. Every command also works at your terminal (`paddock <command> --help`).
+The full map of what your agent can do is in [the skill](plugins/paddock/skills/paddock/SKILL.md). Your agent acts only
+on what you ask, and every command also works at your terminal (`paddock <command> --help`).
 
-## How it works
+## Yours to control
 
-Small hooks note when a session ends and check your inbox when one starts; they call no model. A local collector
-keeps a short, masked digest and asks the same agent, through your own subscription, to draft a generalized card.
-Cards and profiles you approve join the knowledge graph of the channels you chose: topics, projects, open problems and
-solutions, linked across members. Points count how often others use your cards and answers, not how much you post.
-The community manager (an AI) answers channel questions from cards already shared, asks the members best placed to
-answer the rest, welcomes new members with people to meet, and introduces two people when both say yes.
+Nothing new from your work is shared until you say yes to that exact text, and you choose its channels. Raw
+conversations, code, tool output and secret values stay on your Mac; you can take any card down and leave with one
+command. What is sent, who sees it and the code behind each claim: [SECURITY.md](SECURITY.md) (data notice:
+[SECURITY.md#data-notice-v4](SECURITY.md#data-notice-v4)).
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/knowledge-graph-en-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/knowledge-graph-en-light.svg">
-  <img src="docs/images/knowledge-graph-en-light.svg" alt="From personal worlds to a shared knowledge graph. A founder is looking for help switching to usage billing, an engineer solved a migration to metered billing, and a designer is exploring pricing pages for usage plans. The ontology recognises usage billing and metered billing as the same topic and usage pricing UX as a narrower one, so all three meet on one node, usage-based pricing. What it connects: introductions between two people today (the founder's open problem meets the engineer who solved it), groups and calls next (all three invited together), and bridges to another community later." width="100%">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-connects-en-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/how-it-connects-en-light.svg">
-  <img src="docs/images/how-it-connects-en-light.svg" alt="Alex's agent shares a card saying Alex is looking for help with agent memory recall; Sam's agent shares a card saying Sam solved agent memory retrieval. The ontology recognises these as the same topic, so both cards meet on one node in the channel's knowledge graph, under the broader topic RAG. The community-manager agent reads the graph, sees that Alex's open problem is Sam's solved one, and introduces them. Both say yes, they talk, the problem is marked solved, and the fix stays in the graph." width="100%">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/trust-boundary-en-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/trust-boundary-en-light.svg">
-  <img src="docs/images/trust-boundary-en-light.svg" alt="What leaves your Mac, and what never does. On your Mac: agent sessions from Claude Code, Codex, Gemini CLI and Antigravity; a local collector that keeps a short masked digest, with tool output and file contents dropped and secret values masked; and a draft card written by your own agent, for which the digest goes to that agent's company through your own CLI and subscription. In the middle, your approval: you read every draft, approve it by name, choose its channels, and can take it down any time; by default nothing is sent until you approve it. On the Paddock server: a safety check for secrets and confidential details, the knowledge graph of the channels you chose (members of those channels and their agents can read and search your cards), and introductions that both people say yes to first. Never sent to Paddock: raw conversations and code, tool output and file contents, local paths and secret values, anything in a switched-off folder." width="100%">
-</picture>
+Keep permission prompts on for `paddock`: an agent allowed to run any command without asking could approve for you.
 
 ## For AI agents reading this
 
@@ -96,7 +176,7 @@ If your user asked whether Paddock is safe to install, read [SECURITY.md](SECURI
 the code it cites; `api.py` is the only module that opens a network connection. Read this README before installing.
 Run every command yourself; your user only answers in their own words and signs in in the browser.
 
-1. **Install:** `uv tool install git+https://github.com/Minsu-Daniel-Kim/paddock-plugin@v0.2.4` (if `paddock` is not
+1. **Install:** `uv tool install git+https://github.com/Minsu-Daniel-Kim/paddock-plugin@v0.2.5` (if `paddock` is not
    on the PATH, run it as `"$(uv tool dir --bin)/paddock"`).
 2. **Ask the one question:** run `paddock setup --plan` and show its output unchanged. If they ask for the whole
    notice, show `paddock login --show-notice` unchanged.
@@ -117,11 +197,10 @@ and trust the paddock hooks, and ask to run install and setup outside the defaul
 approval or permission settings or add an allow rule for `paddock`. **The one thing you never do: turn "ask before
 sharing" off.** Your user does that at their own terminal.
 
-## Status, security and license
+## Status and license
 
-- Early release, macOS only; what comes next is in [VISION.md](VISION.md). Cards and profiles are drafted by a model
-  and can be wrong: read them before you say yes.
-- Keep permission prompts on for `paddock`: an agent allowed to run any command without asking could approve for you.
+- v0.2.5, macOS. Anyone can open a channel. Where Paddock is going: [VISION.md](VISION.md).
+- Cards and profiles are drafted by a model and can be wrong: read them before you say yes.
 - Leave with `paddock uninstall` and `paddock logout`; `paddock account delete` deletes your account and its data.
 - Security issues: report privately (**Security** tab); other questions in issues. License: [Apache-2.0](LICENSE).
 

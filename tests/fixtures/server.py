@@ -44,6 +44,8 @@ confirmation (none is fine, both is 422); `share-existing` still needs one (400 
 `GET /v1/inbox?peek=true` returns the items without marking them. Channel knowledge routes (`POST /v1/ask`,
 `GET /v1/cards/{id}`, `GET /v1/groups/{slug}/questions`, `GET /v1/questions/{id}`, `POST /v1/questions/{id}/helpful`)
 answer what a test put in `server.knowledge[(method, path without query)] = (status, doc)`, else 404 `not_found`;
+so do the Mission 14 routes (`GET /v1/me/resonance-index`, `/v1/groups/{slug}/admissions...`, `/pulse`,
+`/applications`, `/v1/field-notes/...`, `/v1/pods/...`, `/v1/applications/...`; `/c/{slug}.json` without login);
 so do the channel points and profile routes (`GET /v1/groups/{slug}/points`, `GET /v1/groups/{slug}/profile`,
 `POST /v1/groups/{slug}/profile/{version}/decide`) and, without any login, the public routes
 (`GET /v1/public/channels`, `GET /v1/public/channels/{slug}`; else 404 `channels.not_found`).
@@ -182,7 +184,7 @@ class FakeServer:
                 token = auth[7:] if auth.startswith("Bearer ") else None
                 member = server.members.get(token) if token else None
                 plain = urlsplit(self.path).path
-                if plain.startswith("/v1/public/"):                     # no login, whoever asks
+                if plain.startswith(("/v1/public/", "/c/")):            # no login, whoever asks
                     hit = server.knowledge.get((method, plain))
                     return self._send(*hit) if hit else self._error(404, "channels.not_found")
                 if method == "POST" and self.path == "/v1/auth/login/start":
@@ -220,6 +222,13 @@ class FakeServer:
                                             "sharing_scope": {"schema": 1, "categories": dict(server.categories),
                                                               "confirm_before_share": False},
                                             "field_added_later": {"ignored": True}})
+                if plain == "/v1/me/resonance-index" or plain.startswith(("/v1/field-notes/", "/v1/pods/",
+                                                                          "/v1/applications/")) or \
+                        re.fullmatch(r"/v1/groups/[a-z0-9-]+/(?:admissions(?:/.*)?|pulse|applications)", plain):
+                    hit = server.knowledge.get((method, plain))     # Mission 14 routes: what a test put there
+                    if hit is None:
+                        return self._error(404, "not_found")
+                    return self._send(*hit)
                 if plain == "/v1/ask" or plain.startswith(("/v1/cards/", "/v1/questions/")) or (
                         plain.startswith("/v1/groups/") and plain.endswith(("/questions", "/points", "/profile"))) or \
                         re.fullmatch(r"/v1/groups/[a-z0-9-]+/profile/[0-9]+/decide", plain):

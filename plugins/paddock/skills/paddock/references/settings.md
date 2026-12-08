@@ -9,6 +9,9 @@ Stored on this Mac in `~/.paddock/config.json`; `paddock settings show` prints t
   `/config`.
 - `inbox_preview` (full): what agent sessions get from the inbox: `full`, `count` (only "N new") or `off` (no
   request). `paddock settings set inbox_preview full|count|off`.
+- `whisper` (on): at session start, agent sessions get the channel resonance (the topics the member's channels
+  solved, and once a day cards that landed this week, `references/resonance.md`). `paddock config set whisper off`
+  (or `on`); `paddock config` is the same command as `paddock settings`. Run it at once when the member asks.
 
 ## Folders (`paddock folders`)
 

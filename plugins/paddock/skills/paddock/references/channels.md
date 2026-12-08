@@ -23,6 +23,11 @@ invite only (not listed). Changes run when the member asks, without `--said`; `j
 | to create a channel | the create steps below |
 | (admins) to change the description | show the new full description, then `paddock channels edit <slug> --description "<text>"` |
 | (admins) to invite someone | `paddock channels invite <slug>` (a link for 25 uses and 30 days; `--uses <n>` and `--days <n>` only when the member asks for other values) or `paddock channels invite <slug> @<handle>` (30 days). The link is printed once and says: "Send just this link; the other person's agent does the rest." The member sends it to the people it is for |
+| to invite someone for one open gap or question (an inbox hint suggests it) | `paddock channels invite <slug> --uses 1 --for-gap <id>` (or `--for-question <id>`), as the hint prints it. A note the invited person reads (`--note "<one line>"`, at most 200 characters) is shown in full and sent only on the member's words (`--said "..."`). Any member can invite unless the admins switched that off |
+| (admins) whether members can invite, the interview for people who ask without an invite | `paddock channels settings <slug> --members-can-invite on` (or `off`) and `--interview auto` (or `admin`, `off`; auto: clear fits join at once and admins can revoke; admin: an admin decides each one) |
+| the channel's weekly Frontier Pulse in the inbox | `paddock channels pulse <slug> on` or `off` |
+| whether a channel fits them, before joining | `paddock channels fit <slug>` (`references/resonance.md`) |
+| to join a channel that interviews, or answer its open question to get in; (admins) review applicants | `references/admission.md`: `paddock channels admission start`, `paddock channels apply` |
 | (admins) open invites | `paddock channels invites <slug>`; take one back: `paddock channels invites <slug> revoke <invite_id>` |
 | (admins) join requests | `paddock channels requests <slug>`; then `paddock channels approve <slug> @<handle>` (accept) or `paddock channels deny <slug> @<handle>` (decline) |
 | (admins) remove someone, make someone admin | say what will happen, then `paddock channels remove <slug> @<handle>` or `paddock channels role <slug> @<handle> admin` |
@@ -34,7 +39,8 @@ invite only (not listed). Changes run when the member asks, without `--said`; `j
 show the summary as printed and keep its `summary_digest`. After the member's yes, run
 `paddock channels request <slug> --note "<note>" --share-profile --summary-digest <digest> --said "..."`; without the
 summary it is just `paddock channels request <slug> --note "<note>"`. If it answers that the summary changed, show
-the new one and ask again. The answer arrives later in the inbox.
+the new one and ask again. The answer arrives later in the inbox. If it answers that this channel interviews people
+who ask to join, or `paddock channels fit` said so, follow `references/admission.md` instead.
 
 **Join.** Run `paddock channels join <link>` (or `<slug>`) without `--said`: it shows the channel and what its members
 will see, and joins nothing. Show it; only after the member says to join, run the same command with `--said "..."`. It

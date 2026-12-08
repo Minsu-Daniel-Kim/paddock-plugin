@@ -12,6 +12,14 @@ seconds at most, `inbox/live.py`; nothing from this Mac is sent):
 4. otherwise, when auto_collect is on: drops a marker file (agent, event, time, session id, transcript path, working
    folders, config dir; no prompt, reply or tool output) and starts a detached collector run unless one
    holds the lock or one was started in the last 60 seconds. When auto_collect is off it does nothing else.
+
+Client v0.2.5: the session start also gives the agent the member's cached channel resonance
+(`resonance/context.py`: the channel map of topics their channels solved, at most 20 lines, for the Proactive Asking
+Policy of SKILL.md rule 7, and once a day recent cards for one whispered line), only in switched-on folders, with
+`whisper` on and not in an automated session; nothing goes in at a prompt event. The cached index is fetched again at
+most once a day (one more GET,
+`GET /v1/me/resonance-index`, bounded like the inbox request and run at the same time; nothing from this Mac goes
+along).
 """
 from __future__ import annotations
 
@@ -133,6 +141,16 @@ def _inbox(agent: str, event: str, data: dict) -> str | None:
         return None
 
 
+def _resonance(data: dict):  # noqa: ANN202
+    """Local resonance for the session start (`resonance/context.py`): started first so its one bounded GET (at most
+    once a day) runs while the inbox is asked; returns a function giving the text or None. Never raises."""
+    try:
+        from ..resonance import context
+        return context.start(data)
+    except Exception:  # noqa: BLE001  resonance never breaks a hook
+        return lambda: None
+
+
 def prompt_event(agent: str, event: str, data: dict) -> str | None:
     msg = _inbox(agent, event, data)
     return _output(agent, event, msg) if msg else None
@@ -149,11 +167,12 @@ def session_start(agent: str, data: dict | None = None) -> str | None:
         switches.sync_entry_point("gemini_extension", {
             "auto_collect": os.environ.get("PADDOCK_AUTO_COLLECT"),
             "ask_before_send": os.environ.get("PADDOCK_ASK_BEFORE_SEND")})
+    resonance = _resonance(data or {})
     drafts = store.all_drafts()
     pending = sum(1 for d in drafts if d.get("state") == "pending")
     quarantined = sum(1 for d in drafts if d.get("state") == "quarantined")
     msg = switches.session_start_message(pending, quarantined)
-    msg = "\n\n".join(m for m in (msg, _inbox(agent, "SessionStart", data or {})) if m) or None
+    msg = "\n\n".join(m for m in (msg, _inbox(agent, "SessionStart", data or {}), resonance()) if m) or None
     return _output(agent, "SessionStart", msg) if msg else None
 
 
